@@ -16,6 +16,7 @@ import {
 } from "@/lib/db";
 import { phoneDisplay, segmentsFor } from "@/lib/format";
 import { phoneKey, sendSms, TELNYX_LIVE, toE164 } from "@/lib/telnyx";
+import { pushSmsOptOut } from "@/lib/ghl-sync";
 
 /**
  * The comms slice, durable when Postgres is configured.
@@ -440,6 +441,9 @@ export async function recordKeywordConsent(opts: {
       source: "sms_keyword",
     }))
   );
+  if (!opts.granted) {
+    await pushSmsOptOut(opts.phone).catch((e) => console.error("[ghl-sync] STOP push failed", e));
+  }
 }
 
 /** Used by the Inbox to find the thread a phone number belongs to. */

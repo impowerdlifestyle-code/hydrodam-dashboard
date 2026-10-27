@@ -6,6 +6,7 @@ import { DB_LIVE, getClient, invalidate, realClientId } from "@/lib/db";
 import { requireSession } from "@/lib/session";
 import { currentStaff } from "@/lib/whoami";
 import { toE164 } from "@/lib/telnyx";
+import { pushSmsOptOut } from "@/lib/ghl-sync";
 
 const CONSENT_SOURCES = {
   phone_call: "Told us on the phone",
@@ -62,6 +63,10 @@ export async function recordConsentAction(input: {
       source: `office:${input.source}`,
     }))
   );
+  if (input.revoke) {
+    // The daily GHL sync is the guarantee; this just closes the gap until it runs.
+    await pushSmsOptOut(phone, client?.email).catch((e) => console.error("[ghl-sync] opt-out push failed", e));
+  }
   invalidate();
   revalidatePath(`/clients/${input.clientId}`);
   revalidatePath(`/clients/${clientId}`);
