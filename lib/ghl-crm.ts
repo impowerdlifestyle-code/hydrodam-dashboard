@@ -205,7 +205,7 @@ export async function buildCrmSnapshot(): Promise<CrmSnapshot> {
     const { status, label } = statusFor(c, opp);
     const name = displayName(c);
     const createdAt = c.dateAdded ?? new Date().toISOString();
-    const leadSource = c.source?.trim() || (c.tags?.includes("hubspot-import") ? "HubSpot import" : "GHL");
+    const leadSource = c.source?.trim() || (c.tags?.includes("hubspot-import") ? "CRM import" : "GHL");
     const street = (c.address1 ?? c.address)?.trim();
 
     clients.push({
