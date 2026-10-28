@@ -1,5 +1,8 @@
 import * as pg from "@/lib/supabase";
 import { toE164 } from "@/lib/telnyx";
+import { ghl, ghlEnv, GHL_LIVE } from "@/lib/ghl";
+
+export { GHL_LIVE };
 
 /**
  * Keeps GHL's do-not-disturb and consent tags in line with our own records,
@@ -10,11 +13,6 @@ import { toE164 } from "@/lib/telnyx";
  * opted back in, that is flagged for a person to look at.
  */
 
-const API = "https://services.leadconnectorhq.com";
-const TOKEN = process.env.GHL_PIT_TOKEN;
-const LOCATION = process.env.GHL_LOCATION_ID;
-export const GHL_LIVE = Boolean(TOKEN && LOCATION);
-
 const TAG = { sms_transactional: "sms-consent", sms_marketing: "sms-marketing-consent" } as const;
 
 type GhlContact = {
@@ -24,36 +22,13 @@ type GhlContact = {
   dndSettings?: { SMS?: { status?: string }; Email?: { status?: string } };
 };
 
-async function ghl<T>(method: string, path: string, body?: unknown): Promise<T> {
-  for (let attempt = 0; ; attempt++) {
-    const res = await fetch(`${API}${path}`, {
-      method,
-      headers: {
-        Authorization: `Bearer ${TOKEN}`,
-        Version: "2021-07-28",
-        "Content-Type": "application/json",
-        Accept: "application/json",
-      },
-      body: body === undefined ? undefined : JSON.stringify(body),
-      cache: "no-store",
-    });
-    if ((res.status === 429 || res.status >= 500) && attempt < 4) {
-      await new Promise((r) => setTimeout(r, 3000 * (attempt + 1)));
-      continue;
-    }
-    const text = await res.text();
-    if (!res.ok) throw new Error(`GHL ${method} ${path.split("?")[0]} ${res.status}: ${text.slice(0, 200)}`);
-    return (text ? JSON.parse(text) : {}) as T;
-  }
-}
-
 async function findContact(phone?: string | null, email?: string | null): Promise<GhlContact | undefined> {
   const tries: Record<string, string>[] = [];
   const e164 = phone ? toE164(phone) : "";
   if (e164.length >= 12) tries.push({ number: e164 });
   if (email) tries.push({ email: email.toLowerCase() });
   for (const q of tries) {
-    const params = new URLSearchParams({ locationId: LOCATION!, ...q });
+    const params = new URLSearchParams({ locationId: ghlEnv().locationId!, ...q });
     const d = await ghl<{ contact?: { id: string } }>("GET", `/contacts/search/duplicate?${params}`);
     if (d.contact?.id) {
       return (await ghl<{ contact: GhlContact }>("GET", `/contacts/${d.contact.id}`)).contact;
