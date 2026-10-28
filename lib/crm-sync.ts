@@ -1,107 +1,145 @@
 import "server-only";
-import { hsPatch, hsNote, dealIdForContact, contactLeadStatus } from "@/lib/hubspot";
+import {
+  ghl, ghlEnv, GHL_LIVE, GhlError, primaryOpportunity, SALES_PIPELINE_ID, stageById, stageByName,
+  type GhlOpportunity, type OpportunityStatus, type SalesStageName,
+} from "@/lib/ghl";
 import * as pg from "@/lib/supabase";
 import { SUPABASE_LIVE } from "@/lib/supabase";
 
 /**
- * Pushing our own status changes back into HubSpot.
+ * Pushing our own status changes into the contact's HydroDam Sales
+ * opportunity in GHL, per ~/hd-ghl-migration/CUTOVER_SPEC.md.
  *
- * `status_transitions.effects` has named the intended HubSpot moves since 0001
- * — `hubspot.deal.presentationscheduled`, `.decisionmakerboughtin`,
- * `.contractsent`, `.closedlost`, `hubspot.note.agreement` — and nothing has
- * ever read the column. So Mady's pipeline still shows 149 of 150 deals parked
- * in `appointmentscheduled` while the dashboard knows perfectly well that a
- * quote was sent, approved and turned into a job. This reads that column and
- * does what it says.
+ * Rules that keep a sync bug from damaging the office's pipeline:
  *
- * Two rules keep a sync bug from damaging a CRM we do not own:
+ *  - **Forward only** by stage position. A replayed or out-of-order step is a
+ *    no-op, and a won opportunity is never touched.
+ *  - A lost/declined can be recorded from any open state.
+ *  - With no opportunity, one is created at the target stage. Money is never
+ *    invented: no monetaryValue is written from here.
  *
- *  - **Forward only.** Stages are ranked, and a deal is never moved backwards
- *    or out of a closed state. A replayed or out-of-order effect is a no-op
- *    rather than a deal dragged back out of Closed Won.
- *  - **Never invent.** If the contact has no deal, nothing is created. Making
- *    deals from here would put rows in Mady's pipeline that no one asked for.
- *
- * Failures are logged and swallowed. HubSpot being down is not a reason to fail
+ * Failures are logged and swallowed. GHL being down is not a reason to fail
  * the write that already landed in our own database.
  */
 
-const STAGE_ORDER = [
-  "appointmentscheduled",
-  "qualifiedtobuy",
-  "presentationscheduled",
-  "decisionmakerboughtin",
-  "contractsent",
-  "closedwon",
-  "closedlost",
-] as const;
-
-const CLOSED = new Set(["closedwon", "closedlost"]);
-
-const rank = (stage: string | undefined): number =>
-  stage ? STAGE_ORDER.indexOf(stage as (typeof STAGE_ORDER)[number]) : -1;
-
 type Transition = { entity: string; from: string; to: string };
 
-/**
- * The lead status is the pipeline Mady actually works (the deal stages sit
- * untouched at "Appointment Scheduled"), so a dashboard step also sets the
- * contact's hs_lead_status to the portal's own label for that step. Keys are
- * HubSpot's internal values; the comment is what the portal shows.
- */
-const LEAD_STATUS_FOR: Record<string, string> = {
-  "request:contacted": "ATTEMPTED_TO_CONTACT",          // Attempted to Contact
-  "request:assessment_scheduled": "IN_PROGRESS",        // Measurement Scheduled
-  "request:assessed": "Itimized Estimate Pending",
-  "request:unqualified": "UNQUALIFIED",                 // Declined
-  "quote:sent": "CONNECTED",                            // Estimate Created
-  "quote:declined": "Declined Itimized Estimate",
-  "invoice:paid": "OPEN_DEAL",                          // Invoice Paid
+type Target = { kind: "stage"; stage: SalesStageName; won?: boolean } | { kind: "lost" };
+
+const TARGET_FOR: Record<string, Target> = {
+  "request:contacted": { kind: "stage", stage: "Attempted Contact" },
+  "request:assessment_scheduled": { kind: "stage", stage: "Measurement Scheduled" },
+  "request:assessed": { kind: "stage", stage: "Itemized Estimate Pending" },
+  "quote:sent": { kind: "stage", stage: "Estimate Created" },
+  "invoice:paid": { kind: "stage", stage: "Invoice Paid", won: true },
+  "request:unqualified": { kind: "lost" },
+  "quote:declined": { kind: "lost" },
 };
 
-const LEAD_ORDER = [
-  "NEW", "ATTEMPTED_TO_CONTACT", "Future Follow Up", "BAD_TIMING", "IN_PROGRESS",
-  "Awiting Customer Measurements", "OPEN", "Itimized Estimate Pending", "CONNECTED", "OPEN_DEAL",
-];
-const LEAD_TERMINAL = new Set(["OPEN_DEAL"]);
-const LEAD_DECLINED = new Set(["UNQUALIFIED", "Declined Itimized Estimate", "Inadequate Contact Info"]);
-const leadRank = (v: string | null): number => (v ? LEAD_ORDER.indexOf(v) : -1);
+export const targetFor = (t: Transition): Target | undefined => TARGET_FOR[`${t.entity}:${t.to}`];
 
-async function pushLeadStatus(transition: Transition, contactId: string): Promise<void> {
-  const target = LEAD_STATUS_FOR[`${transition.entity}:${transition.to}`];
-  if (!target) return;
-  const current = await contactLeadStatus(contactId);
-  if (current === target) return;
-  if (current && LEAD_TERMINAL.has(current)) {
-    console.warn(`[crm-sync] contact ${contactId} is ${current}; not moving to ${target}`);
-    return;
+type OppState = Pick<GhlOpportunity, "id" | "pipelineStageId" | "status">;
+
+export type Decision =
+  | { action: "none"; reason: string }
+  | { action: "create"; pipelineStageId: string; status: OpportunityStatus }
+  | { action: "update"; id: string; body: { pipelineStageId?: string; status?: OpportunityStatus } };
+
+export function decide(opp: OppState | undefined, target: Target): Decision {
+  if (opp?.status === "won") return { action: "none", reason: `opportunity ${opp.id} is won` };
+
+  if (target.kind === "lost") {
+    if (!opp) return { action: "none", reason: "no opportunity to mark lost" };
+    if (opp.status !== "open") return { action: "none", reason: `opportunity ${opp.id} is already ${opp.status}` };
+    return { action: "update", id: opp.id, body: { status: "lost" } };
   }
-  // A decline can be recorded from any open state. A step forward only ever
-  // moves the status forward, so a replayed action cannot drag it back.
-  if (!LEAD_DECLINED.has(target) && current && !LEAD_DECLINED.has(current) && leadRank(target) <= leadRank(current)) {
-    console.warn(`[crm-sync] contact ${contactId} is already ${current}; ${target} is not forward`);
-    return;
+
+  const stage = stageByName(target.stage);
+  const status: OpportunityStatus = target.won ? "won" : "open";
+  if (!opp) return { action: "create", pipelineStageId: stage.id, status };
+
+  const current = stageById(opp.pipelineStageId)?.position ?? -1;
+  if (stage.position < current) {
+    return { action: "none", reason: `opportunity ${opp.id} is past ${target.stage}` };
   }
-  await hsPatch(`/crm/v3/objects/contacts/${contactId}`, { properties: { hs_lead_status: target } });
-  console.info(`[crm-sync] contact ${contactId} lead status ${current ?? "none"} -> ${target}`);
+  if (stage.position === current && opp.status === status) {
+    return { action: "none", reason: `opportunity ${opp.id} is already at ${target.stage}` };
+  }
+  // A lost opportunity at or behind the target is reopened there: the office
+  // has just done something forward with this person, such as re-sending a quote.
+  return { action: "update", id: opp.id, body: { pipelineStageId: stage.id, status } };
 }
 
-/**
- * The one backwards move: a cancelled assessment takes the contact from
- * Measurement Scheduled back to Attempted to Contact. Only when it is still
- * sitting at the status the booking gave it, so a lead Mady has since moved
- * on by hand is left alone.
- */
-export async function unbookAssessment(contactId: string | undefined, note: string): Promise<void> {
-  if (!contactId) return;
+/** The one backwards move: a cancelled assessment, only while it still sits where the booking put it. */
+export function decideUnbook(opp: OppState | undefined): Decision {
+  const booked = stageByName("Measurement Scheduled");
+  if (!opp || opp.status !== "open" || opp.pipelineStageId !== booked.id) {
+    return { action: "none", reason: "not at Measurement Scheduled" };
+  }
+  return { action: "update", id: opp.id, body: { pipelineStageId: stageByName("Attempted Contact").id } };
+}
+
+async function salesOpportunity(contactId: string): Promise<GhlOpportunity | undefined> {
+  const params = new URLSearchParams({
+    location_id: ghlEnv().locationId!,
+    pipeline_id: SALES_PIPELINE_ID,
+    contact_id: contactId,
+    status: "all",
+    limit: "100",
+  });
+  const page = await ghl<{ opportunities?: GhlOpportunity[] }>("GET", `/opportunities/search?${params}`);
+  return primaryOpportunity((page.opportunities ?? []).filter((o) => o.contactId === contactId && o.pipelineId === SALES_PIPELINE_ID));
+}
+
+async function contactName(contactId: string): Promise<string> {
+  const { contact } = await ghl<{ contact?: { firstName?: string | null; lastName?: string | null; contactName?: string | null; email?: string | null } }>(
+    "GET",
+    `/contacts/${contactId}`,
+  );
+  const name = [contact?.firstName, contact?.lastName].filter(Boolean).join(" ").trim();
+  return name || contact?.contactName?.trim() || contact?.email || "HydroDam enquiry";
+}
+
+async function apply(contactId: string, decision: Decision, label: string, retarget?: (opp: GhlOpportunity) => Decision): Promise<void> {
+  if (decision.action === "none") {
+    console.info(`[crm-sync] contact ${contactId} ${label}: ${decision.reason}`);
+    return;
+  }
+  if (decision.action === "update") {
+    await ghl("PUT", `/opportunities/${decision.id}`, decision.body);
+    console.info(`[crm-sync] opportunity ${decision.id} ${label} -> ${JSON.stringify(decision.body)}`);
+    return;
+  }
   try {
-    const from = LEAD_STATUS_FOR["request:assessment_scheduled"];
-    const to = LEAD_STATUS_FOR["request:contacted"];
-    if ((await contactLeadStatus(contactId)) === from) {
-      await hsPatch(`/crm/v3/objects/contacts/${contactId}`, { properties: { hs_lead_status: to } });
-      console.info(`[crm-sync] contact ${contactId} lead status ${from} -> ${to} (assessment cancelled)`);
-    }
-    await hsNote(contactId, note);
+    await ghl("POST", "/opportunities/", {
+      pipelineId: SALES_PIPELINE_ID,
+      locationId: ghlEnv().locationId,
+      pipelineStageId: decision.pipelineStageId,
+      status: decision.status,
+      name: await contactName(contactId),
+      contactId,
+    });
+    console.info(`[crm-sync] contact ${contactId} ${label}: created opportunity at ${stageById(decision.pipelineStageId)?.name}`);
+  } catch (err) {
+    // Another writer made one between our search and the create: apply the rules to that one instead.
+    if (!(err instanceof GhlError && err.status === 400 && err.body.includes("OPPORTUNITY_NO_DUPLICATE")) || !retarget) throw err;
+    const existingId = (JSON.parse(err.body) as { meta?: { existingId?: string } }).meta?.existingId;
+    if (!existingId) throw err;
+    const { opportunity } = await ghl<{ opportunity: GhlOpportunity }>("GET", `/opportunities/${existingId}`);
+    const next = retarget(opportunity);
+    if (next.action !== "create") await apply(contactId, next, label);
+  }
+}
+
+async function note(contactId: string, body: string): Promise<void> {
+  await ghl("POST", `/contacts/${contactId}/notes`, { body });
+}
+
+export async function unbookAssessment(contactId: string | undefined, noteBody: string): Promise<void> {
+  if (!contactId || !GHL_LIVE) return;
+  try {
+    await apply(contactId, decideUnbook(await salesOpportunity(contactId)), "assessment cancelled");
+    await note(contactId, noteBody);
   } catch (err) {
     console.warn("[crm-sync] unbook push failed", contactId, err);
   }
@@ -120,55 +158,32 @@ async function effectsFor({ entity, from, to }: Transition): Promise<string[]> {
 }
 
 /**
- * @param contactId HubSpot contact id, from `clients.hubspot_contact_id`. A
- *   client that was never a CRM contact simply has nothing to sync.
+ * @param contactId GHL contact id, from `clients.ghl_contact_id`. A client
+ *   that was never a CRM contact simply has nothing to sync.
  */
 export async function syncTransition(
   transition: Transition,
   contactId: string | undefined,
   context: { note?: string } = {},
 ): Promise<void> {
-  if (!contactId) return;
+  if (!contactId || !GHL_LIVE) return;
 
-  try {
-    await pushLeadStatus(transition, contactId);
-  } catch (err) {
-    console.warn("[crm-sync] lead status push failed", transition, err);
-  }
-
-  let effects: string[];
-  try {
-    effects = await effectsFor(transition);
-  } catch (err) {
-    console.warn("[crm-sync] could not read effects", transition, err);
-    return;
-  }
-
-  const stageEffect = effects.find((e) => e.startsWith("hubspot.deal."));
-  // Every hubspot.note.* effect means "tell the CRM what just happened"; the
-  // suffix only names which event, and the caller supplies the wording.
-  const wantsNote = effects.some((e) => e.startsWith("hubspot.note."));
-  if (!stageEffect && !wantsNote) return;
-
-  try {
-    if (stageEffect) {
-      const target = stageEffect.slice("hubspot.deal.".length);
-      const deal = await dealIdForContact(contactId);
-
-      if (!deal) {
-        console.warn(`[crm-sync] contact ${contactId} has no deal; not creating one for ${target}`);
-      } else if (CLOSED.has(deal.stage)) {
-        console.warn(`[crm-sync] deal ${deal.id} is ${deal.stage}; refusing to move it to ${target}`);
-      } else if (rank(target) <= rank(deal.stage)) {
-        console.warn(`[crm-sync] deal ${deal.id} is already ${deal.stage}; ${target} is not forward`);
-      } else {
-        await hsPatch(`/crm/v3/objects/deals/${deal.id}`, { properties: { dealstage: target } });
-        console.info(`[crm-sync] deal ${deal.id} ${deal.stage} -> ${target}`);
-      }
+  const target = targetFor(transition);
+  if (target) {
+    try {
+      const label = `${transition.entity} ${transition.from} -> ${transition.to}`;
+      await apply(contactId, decide(await salesOpportunity(contactId), target), label, (opp) => decide(opp, target));
+    } catch (err) {
+      console.warn("[crm-sync] stage push failed", transition, err);
     }
+  }
 
-    if (wantsNote && context.note) await hsNote(contactId, context.note);
+  if (!context.note) return;
+  try {
+    // A crm.note.* effect means "tell the CRM what just happened"; the suffix
+    // only names which event, and the caller supplies the wording.
+    if ((await effectsFor(transition)).some((e) => e.startsWith("crm.note."))) await note(contactId, context.note);
   } catch (err) {
-    console.warn("[crm-sync] push failed", transition, err);
+    console.warn("[crm-sync] note push failed", transition, err);
   }
 }

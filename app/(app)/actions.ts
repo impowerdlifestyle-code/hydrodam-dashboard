@@ -131,7 +131,7 @@ function humanise(err: unknown): string {
 }
 
 /**
- * Mirror a quote's move into HubSpot's deal pipeline.
+ * Mirror a quote's move into the contact's GHL opportunity.
  *
  * Read after the write, not before: the database is what decides whether the
  * move was legal, so syncing off the intended status would push a stage change
@@ -147,9 +147,9 @@ function humanise(err: unknown): string {
  * something to read off whichever URL the office happened to be browsing.
  */
 
-/** The HubSpot contact behind any request, job or invoice, if it came from the CRM. */
+/** The GHL contact behind any request, job or invoice, if it came from the CRM. */
 function contactFor(clientId: string | undefined): string | undefined {
-  return clientId ? getClient(clientId)?.hubspotContactId : undefined;
+  return clientId ? getClient(clientId)?.ghlContactId : undefined;
 }
 
 async function pushQuoteStage(
@@ -161,7 +161,7 @@ async function pushQuoteStage(
   if (!from || from === to) return;
   const quote = getQuote(quoteId);
   if (quote?.status !== to) return;
-  const contactId = getClient(quote.clientId)?.hubspotContactId;
+  const contactId = getClient(quote.clientId)?.ghlContactId;
   await syncTransition({ entity: "quote", from, to }, contactId, { note });
 }
 
@@ -186,7 +186,7 @@ async function dispatch(input: OpsInput): Promise<OpsResult> {
       }
       await updateRequest(requestId, patch);
       // The journey the customer sees in the portal is the same one Mady sees
-      // as a deal stage. status_transitions names the HubSpot move per step.
+      // as a pipeline stage. crm-sync maps each step to its GHL stage.
       if (before && before.status !== input.status) {
         await syncTransition({ entity: "request", from: before.status, to: input.status }, contactFor(before.clientId), {
           note: input.status === "assessed" ? "Assessment completed. Marked in HydroDam Ops." : undefined,
@@ -476,7 +476,7 @@ async function dispatch(input: OpsInput): Promise<OpsResult> {
 
     case "portal.revoke": {
       if (!DB_LIVE) return { ok: false, message: NEEDS_DB };
-      // Deliberately NOT realClientId: that promotes a HubSpot lead into a real
+      // Deliberately NOT realClientId: that promotes a GHL lead into a real
       // client row, and creating a record is a strange thing for a revoke to
       // do. A lead that was never promoted cannot hold a link either.
       const clientId = existingClientId(input.clientId);

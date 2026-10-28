@@ -18,10 +18,10 @@ import type {
  * millions — in one parallel sweep and hands back exactly the object the seed
  * used to produce. Callers cannot tell the difference.
  *
- * The one thing NOT loaded here is the lead list. HubSpot holds ~3,000 contacts
+ * The one thing NOT loaded here is the lead list. GHL holds ~3,400 contacts
  * and remains their system of record; a contact becomes a row in `clients` only
  * when ops actually touches it (see promoteClient). Postgres therefore holds
- * people we have done business with, and HubSpot holds people we have not.
+ * people we have done business with, and GHL holds people we have not.
  */
 
 export const COMPANY_SLUG = "hydrodam";
@@ -36,7 +36,7 @@ type UserRow = {
 type ClientRow = {
   id: string; display_name: string; email: string | null; phone: string | null;
   type: Client["type"]; lead_source: string; tags: string[]; created_at: string;
-  hubspot_contact_id: string | null;
+  ghl_contact_id: string | null;
 };
 
 type ConsentRow = { client_id: string | null; channel: string; granted: boolean; wording: string | null; occurred_at: string };
@@ -57,7 +57,7 @@ type RequestRow = {
   status: ServiceRequest["status"]; source: string; title: string; details: string | null;
   estimate_low_cents: number | null; estimate_high_cents: number | null;
   assigned_to: string | null; created_at: string; first_response_at: string | null;
-  external_id: string | null; hubspot_deal_id: string | null;
+  external_id: string | null;
 };
 
 type QuoteOpeningRow = {
@@ -189,7 +189,7 @@ const toClient = (r: ClientRow, consent?: ClientConsent): Client => ({
     consent?.transactional && !consent.transactional.granted ? consent.transactional.at : undefined,
   tags: r.tags ?? [],
   createdAt: r.created_at,
-  hubspotContactId: r.hubspot_contact_id ?? undefined,
+  ghlContactId: r.ghl_contact_id ?? undefined,
 });
 
 const toProperty = (r: PropertyRow): Property => ({
@@ -473,11 +473,11 @@ export async function formVersionId(templateKey: string): Promise<string> {
 
 const COLS = {
   users: "id,full_name,email,phone,role,color,cost_rate_cents_per_hour,is_active",
-  clients: "id,display_name,email,phone,type,lead_source,tags,created_at,hubspot_contact_id",
+  clients: "id,display_name,email,phone,type,lead_source,tags,created_at,ghl_contact_id",
   properties: "id,client_id,label,address_line1,city,state,postal_code,flood_zone,crs_class,access_notes",
   openings: "id,property_id,label,type,width_in,protection_height_in,surface",
   requests:
-    "id,number,client_id,property_id,status,source,title,details,estimate_low_cents,estimate_high_cents,assigned_to,created_at,first_response_at,external_id,hubspot_deal_id",
+    "id,number,client_id,property_id,status,source,title,details,estimate_low_cents,estimate_high_cents,assigned_to,created_at,first_response_at,external_id",
   quotes:
     "id,number,client_id,property_id,request_id,status,title,primary_series,subtotal_cents,discount_cents,tax_cents,total_cents,deposit_percent_bps,deposit_due_cents,valid_until,sent_at,first_viewed_at,approved_at,approved_by_name,owner_id,created_at," +
     "quote_openings(id,label,type,width_in,protection_height_in,quantity,series,panel_count,post_count,center_post_required,line_total_cents,sort_order)," +
@@ -582,24 +582,17 @@ export async function loadSnapshot(): Promise<Snapshot> {
   };
 }
 
-/** The set of HubSpot ids already promoted, so the lead-list merge can skip them. */
-export function promotedHubspotIds(snap: Snapshot): Set<string> {
-  const ids = new Set<string>();
-  for (const c of snap.clients) if (c.hubspotContactId) ids.add(c.hubspotContactId);
-  return ids;
-}
-
 // ----------------------------------------------------------------- promotion
 
 /**
- * Turn a HubSpot lead into a real client row.
+ * Turn a GHL lead into a real client row.
  *
  * Called the moment ops does something durable with a person — books an
- * assessment, writes a quote, opens a job. Idempotent on the HubSpot id, so a
+ * assessment, writes a quote, opens a job. Idempotent on the GHL contact id, so a
  * double-click cannot fork someone into two clients.
  */
 /**
- * HubSpot's contact fields are free text; clients.phone is not.
+ * CRM contact fields are free text; clients.phone is not.
  *
  * `clients_phone_e164` requires a leading +, and the CRM hands back
  * "17274920033", "(727) 492-0033" and "" in roughly equal measure — each of
@@ -630,23 +623,23 @@ const likeLiteral = (v: string) => v.replace(/[\\%_]/g, (c) => `\\${c}`);
 export async function findClientByContact(
   email?: string | null,
   phone?: string | null
-): Promise<{ id: string; hubspot_contact_id: string | null } | undefined> {
+): Promise<{ id: string; ghl_contact_id: string | null } | undefined> {
   const e = email?.trim().toLowerCase();
   if (e) {
-    const [row] = await pg.select<{ id: string; hubspot_contact_id: string | null }>("clients", {
-      select: "id,hubspot_contact_id", email: `ilike.${likeLiteral(e)}`, archived_at: "is.null",
+    const [row] = await pg.select<{ id: string; ghl_contact_id: string | null }>("clients", {
+      select: "id,ghl_contact_id", email: `ilike.${likeLiteral(e)}`, archived_at: "is.null",
       order: "created_at.asc", limit: "1",
     });
     if (row) return row;
   }
   const key = phoneKey(phone ?? undefined);
   if (key.length === 10) {
-    const rows = await pg.select<{ id: string; phone: string | null; hubspot_contact_id: string | null }>("clients", {
-      select: "id,phone,hubspot_contact_id", phone: `ilike.%${key.slice(-4)}`, archived_at: "is.null",
+    const rows = await pg.select<{ id: string; phone: string | null; ghl_contact_id: string | null }>("clients", {
+      select: "id,phone,ghl_contact_id", phone: `ilike.%${key.slice(-4)}`, archived_at: "is.null",
       order: "created_at.asc", limit: "50",
     });
     const row = rows.find((r) => phoneKey(r.phone ?? undefined) === key);
-    if (row) return { id: row.id, hubspot_contact_id: row.hubspot_contact_id };
+    if (row) return { id: row.id, ghl_contact_id: row.ghl_contact_id };
   }
   return undefined;
 }
@@ -654,25 +647,25 @@ export async function findClientByContact(
 export async function promoteClient(lead: Client, property?: Property): Promise<{ clientId: string; propertyId?: string }> {
   const company = await companyId();
 
-  if (lead.hubspotContactId) {
+  if (lead.ghlContactId) {
     const [existing] = await pg.select<{ id: string }>("clients", {
-      select: "id", hubspot_contact_id: `eq.${lead.hubspotContactId}`, limit: "1",
+      select: "id", ghl_contact_id: `eq.${lead.ghlContactId}`, limit: "1",
     });
     if (existing) return { clientId: existing.id, propertyId: await propertyIdFor(existing.id, property) };
   }
 
   // The same person often reached us twice: a website form made a client row,
-  // and HubSpot holds them as a lead. Link the lead to that row rather than
+  // and GHL holds them as a lead. Link the lead to that row rather than
   // forking them into a second client.
   const match = await findClientByContact(lead.email, lead.phone);
   if (match) {
-    if (lead.hubspotContactId && !match.hubspot_contact_id) {
-      await pg.patch("clients", { id: `eq.${match.id}` }, { hubspot_contact_id: lead.hubspotContactId });
+    if (lead.ghlContactId && !match.ghl_contact_id) {
+      await pg.patch("clients", { id: `eq.${match.id}` }, { ghl_contact_id: lead.ghlContactId });
     }
     return { clientId: match.id, propertyId: await propertyIdFor(match.id, property) };
   }
 
-  // A name is one text field in HubSpot and two columns here. Splitting on the
+  // A name is one text field in the CRM and two columns here. Splitting on the
   // last space keeps compound first names intact and is right far more often
   // than splitting on the first.
   const parts = lead.name.trim().split(/\s+/);
@@ -681,7 +674,7 @@ export async function promoteClient(lead: Client, property?: Property): Promise<
   const { email, phone } = reachable(lead);
   if (!email && !phone) {
     throw new Error(
-      "HubSpot has no usable email or phone for this contact, and a client record has to have one of the two."
+      "GHL has no usable email or phone for this contact, and a client record has to have one of the two."
     );
   }
 
@@ -695,7 +688,7 @@ export async function promoteClient(lead: Client, property?: Property): Promise<
     phone,
     lead_source: lead.leadSource,
     tags: lead.tags ?? [],
-    hubspot_contact_id: lead.hubspotContactId ?? null,
+    ghl_contact_id: lead.ghlContactId ?? null,
   });
 
   return { clientId: created.id, propertyId: await propertyIdFor(created.id, property) };
@@ -725,11 +718,12 @@ async function propertyIdFor(clientId: string, property?: Property): Promise<str
   return created.id;
 }
 
-/** A HubSpot request, materialised so a quote or visit can hang off it. */
+/** A GHL request, materialised so a quote or visit can hang off it. */
 export async function promoteRequest(
   lead: ServiceRequest,
   clientId: string,
-  propertyId?: string
+  propertyId?: string,
+  ghlOpportunityId?: string
 ): Promise<string> {
   const company = await companyId();
 
@@ -746,6 +740,7 @@ export async function promoteRequest(
     status: lead.status,
     source: lead.source,
     external_id: lead.id,
+    ghl_opportunity_id: ghlOpportunityId ?? null,
     title: lead.title,
     details: lead.details ?? null,
     estimate_low_cents: lead.estimateLowCents ?? null,

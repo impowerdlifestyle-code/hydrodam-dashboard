@@ -46,25 +46,20 @@ export type Client = {
   smsOptOutAt?: string;
   tags: string[];
   createdAt: string;
-  hubspotContactId?: string;
-  /** HubSpot's lead status, mapped and raw. The journey reads both. */
+  ghlContactId?: string;
+  /** Where GHL has them, mapped and as GHL labels it. The journey reads both. */
   crmStatus?: RequestStatus;
   crmStatusLabel?: string;
-  /** The associated deal, so a status change here can move the stage there. */
-  hubspotDealId?: string;
-  hubspotDealStage?: string;
+  /** Their HydroDam Sales opportunity and the stage it sits in, when they have one. */
+  ghlOpportunityId?: string;
+  crmStageName?: string;
   /**
-   * Set only when HubSpot itself says money was committed: a deal that reached
-   * `closedwon`, or a contact HubSpot moved to the `customer` lifecycle stage.
-   *
-   * Deliberately narrow. A deal sitting in `appointmentscheduled` with an
-   * `amount` on it is an estimate-calculator range, not revenue, and a
-   * `closedate` on such a deal is HubSpot's default projection rather than a
-   * close — reading either as "paid" would put invented money on Mady's
-   * dashboard. Absent means absent.
+   * Set only when GHL says money was committed: an opportunity that is won or
+   * sits at Invoice Paid. An open opportunity with a monetaryValue is a
+   * calculator range, not revenue. Absent means absent.
    */
   paid?: {
-    via: "closed_won_deal" | "lifecycle_customer" | "lead_status_invoice_paid";
+    via: "opportunity_won" | "invoice_paid_stage";
     at?: string;
     amountCents?: number;
     /** True when the amount is the midpoint of the website calculator's range, not an invoice. */
@@ -111,9 +106,9 @@ export type ServiceRequest = {
   assignedTo?: string;
   createdAt: string;
   firstResponseAt?: string;
-  /** Newest logged activity in HubSpot, for a CRM lead. The Requests queue sorts on it. */
+  /** When GHL last changed the contact, for a CRM lead. The Requests queue sorts on it. */
   lastTouchAt?: string;
-  /** The id this came in under. `hsr_<contact>` for a lead promoted from HubSpot. */
+  /** The id this came in under. `ghlr_<contact>` for a lead promoted from GHL. */
   externalId?: string;
   /** Seeded demo row. Hidden from Clients/Requests once the CRM is connected. */
   demo?: boolean;

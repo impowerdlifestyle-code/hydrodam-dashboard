@@ -15,15 +15,13 @@ export const dynamic = "force-dynamic";
 /**
  * Where a lead actually enters the system.
  *
- * Until now nothing arrived here on its own: leads reached the dashboard only
- * by way of a ten-minute HubSpot poll, which meant the fastest possible reply
- * to a form submission was ten minutes plus whenever somebody looked. This is
- * the direct path — thehydrodam.com posts here the moment the form is
- * submitted, and speed-to-lead has something to fire on.
+ * thehydrodam.com posts here the moment a form is submitted, so speed-to-lead
+ * has something to fire on without waiting for a CRM poll.
  *
- * HubSpot stays the lead list and keeps receiving the same submission from the
- * marketing site; the two do not fight, because a contact promoted here carries
- * its HubSpot id and the merge de-duplicates on it.
+ * GHL is the lead list and receives the same submission from the marketing
+ * site; the two do not fight, because the site passes the GHL contact id it
+ * just upserted, a client created here carries it, and the merge
+ * de-duplicates on it.
  *
  * Auth is a shared secret, because the caller is a server, not a browser. The
  * marketing site's form is public; this endpoint is not.
@@ -44,7 +42,7 @@ type Body = {
   estimateLowCents?: number;
   estimateHighCents?: number;
   estimatePayload?: unknown;
-  hubspotContactId?: string;
+  ghlContactId?: string;
   openings?: { label?: string; type?: string; widthIn?: number; heightIn?: number; quantity?: number }[];
   smsConsent?: boolean;
   /** The exact wording shown next to the tick. Evidence, never paraphrased. */
@@ -150,7 +148,6 @@ export async function POST(req: Request) {
       estimate_low_cents: body.estimateLowCents ?? null,
       estimate_high_cents: body.estimateHighCents ?? null,
       estimate_payload: body.estimatePayload ?? null,
-      hubspot_deal_id: null,
     });
 
     // The acknowledgement goes out now rather than on tomorrow's cron — a lead
@@ -230,15 +227,15 @@ async function upsertClient(
   company: string,
   body: Body & { email?: string; phone?: string }
 ): Promise<string> {
-  // Match on the HubSpot id first, then email, then phone — the same order the
+  // Match on the GHL contact id first, then email, then phone — the same order the
   // dedupe indexes are built in.
-  const byHubspot = body.hubspotContactId
-    ? (await pg.select<{ id: string }>("clients", { select: "id", hubspot_contact_id: `eq.${body.hubspotContactId}`, limit: "1" }))[0]
+  const byGhl = body.ghlContactId
+    ? (await pg.select<{ id: string }>("clients", { select: "id", ghl_contact_id: `eq.${body.ghlContactId}`, limit: "1" }))[0]
     : undefined;
-  const matchId = byHubspot?.id ?? (await findClientByContact(body.email, body.phone))?.id;
+  const matchId = byGhl?.id ?? (await findClientByContact(body.email, body.phone))?.id;
   if (matchId) {
-    const [found] = await pg.select<{ id: string; first_name: string | null; email: string | null; phone: string | null; hubspot_contact_id: string | null }>(
-      "clients", { select: "id,first_name,email,phone,hubspot_contact_id", id: `eq.${matchId}`, limit: "1" }
+    const [found] = await pg.select<{ id: string; first_name: string | null; email: string | null; phone: string | null; ghl_contact_id: string | null }>(
+      "clients", { select: "id,first_name,email,phone,ghl_contact_id", id: `eq.${matchId}`, limit: "1" }
     );
     if (found) {
       await fillBlanks(found, body);
@@ -255,7 +252,7 @@ async function upsertClient(
     email: body.email ?? null,
     phone: body.phone ?? null,
     lead_source: body.source?.trim() || "Website form",
-    hubspot_contact_id: body.hubspotContactId ?? null,
+    ghl_contact_id: body.ghlContactId ?? null,
   });
   return created.id;
 }
@@ -268,13 +265,13 @@ async function upsertClient(
  * name or email the office already has is never overwritten by a web form.
  */
 async function fillBlanks(
-  found: { id: string; first_name: string | null; email: string | null; phone: string | null; hubspot_contact_id: string | null },
+  found: { id: string; first_name: string | null; email: string | null; phone: string | null; ghl_contact_id: string | null },
   body: Body & { email?: string; phone?: string }
 ): Promise<void> {
   const patch: Record<string, unknown> = {};
   if (!found.email && body.email) patch.email = body.email;
   if (!found.phone && body.phone) patch.phone = body.phone;
-  if (!found.hubspot_contact_id && body.hubspotContactId) patch.hubspot_contact_id = body.hubspotContactId;
+  if (!found.ghl_contact_id && body.ghlContactId) patch.ghl_contact_id = body.ghlContactId;
 
   const nameIsPlaceholder = !found.first_name || /^[\d\s()+.-]+$/.test(found.first_name) || found.first_name.includes("@");
   const parts = (body.name ?? "").trim().split(/\s+/).filter(Boolean);

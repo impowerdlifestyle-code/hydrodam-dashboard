@@ -83,7 +83,7 @@ const clients: Client[] = CLIENT_SEEDS.map((s) => ({
   smsConsentWording: s.consent ? CONSENT_WORDING : undefined,
   tags: s.tags ?? [],
   createdAt: at(s.days, 10),
-  hubspotContactId: `hs_${s.id.slice(2)}`,
+  ghlContactId: `demo${s.id.slice(2)}`,
 }));
 
 const properties: Property[] = CLIENT_SEEDS.map((s) => ({

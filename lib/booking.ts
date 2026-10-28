@@ -20,7 +20,7 @@ import type { Visit } from "@/lib/types";
  * Emma books assessments today by phone, off a lead notification. The portal
  * lets the customer pick the slot themselves against the same calendar the
  * office works from: a visit row, assigned to the assessor, visible on the
- * Schedule screen and to the 24-hour reminder. HubSpot moves to Measurement
+ * Schedule screen and to the 24-hour reminder. GHL moves to Measurement
  * Scheduled through the same transition the office button fires.
  */
 
@@ -171,7 +171,7 @@ export async function bookAssessment(
   if (request.status !== "assessment_scheduled") {
     await syncTransition(
       { entity: "request", from: request.status, to: "assessment_scheduled" },
-      getClient(realId)?.hubspotContactId,
+      getClient(realId)?.ghlContactId,
       { note: `Customer booked their on-site assessment online for ${longDate(input.startISO)}.` }
     );
   }
@@ -224,7 +224,7 @@ const CANCELLABLE = new Set<Visit["status"]>(["scheduled", "confirmed"]);
 
 /**
  * Cancel the visit and, when it was the request's only booking, step the
- * request back to contacted so the Requests board and HubSpot stop saying an
+ * request back to contacted so the Requests board and GHL stop saying an
  * assessment is scheduled.
  */
 async function unbook(visit: Visit, by: "customer" | "office"): Promise<void> {
@@ -240,7 +240,7 @@ async function unbook(visit: Visit, by: "customer" | "office"): Promise<void> {
 
   const who = by === "customer" ? "Customer cancelled their" : "Office cancelled the";
   await unbookAssessment(
-    getClient(visit.clientId)?.hubspotContactId,
+    getClient(visit.clientId)?.ghlContactId,
     `${who} on-site assessment for ${longDate(visit.scheduledStart)}. Cancelled in HydroDam Ops.`
   );
   invalidate();
@@ -277,7 +277,7 @@ export async function bookAssessmentForClient(input: {
   if (request.status !== "assessment_scheduled") {
     await syncTransition(
       { entity: "request", from: request.status, to: "assessment_scheduled" },
-      getClient(clientId)?.hubspotContactId,
+      getClient(clientId)?.ghlContactId,
       { note: `Office booked the on-site assessment for ${longDate(input.startISO)}.` }
     );
   }

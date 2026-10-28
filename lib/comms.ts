@@ -64,7 +64,7 @@ type ClientRow = {
   lead_source: string;
   tags: string[];
   created_at: string;
-  hubspot_contact_id: string | null;
+  ghl_contact_id: string | null;
 };
 
 const DELIVERY: Record<string, Message["deliveryStatus"]> = {
@@ -117,7 +117,7 @@ const toClient = (
   smsOptOutAt: consent && !consent.granted ? consent.occurredAt : undefined,
   tags: r.tags,
   createdAt: r.created_at,
-  hubspotContactId: r.hubspot_contact_id ?? undefined,
+  ghlContactId: r.ghl_contact_id ?? undefined,
 });
 
 // ------------------------------------------------------------------ company
@@ -177,7 +177,7 @@ export async function clientOn(conversation: Conversation): Promise<Client | und
   if (!conversation.clientId) return undefined;
 
   const [row] = await pg.select<ClientRow>("clients", {
-    select: "id,display_name,email,phone,type,lead_source,tags,created_at,hubspot_contact_id",
+    select: "id,display_name,email,phone,type,lead_source,tags,created_at,ghl_contact_id",
     id: `eq.${conversation.clientId}`,
     limit: "1",
   });
@@ -248,7 +248,7 @@ export async function inboxThreads(): Promise<Thread[]> {
 
 async function clientByPhone(phone: string): Promise<ClientRow | undefined> {
   const [row] = await pg.select<ClientRow>("clients", {
-    select: "id,display_name,email,phone,type,lead_source,tags,created_at,hubspot_contact_id",
+    select: "id,display_name,email,phone,type,lead_source,tags,created_at,ghl_contact_id",
     phone: `eq.${toE164(phone)}`,
     limit: "1",
   });

@@ -103,7 +103,7 @@ export async function approveFromPortal(
   // it is the one status change no one in the office is present for.
   await syncTransition(
     { entity: "quote", from: quote.status, to: "approved" },
-    getClient(link.clientId)?.hubspotContactId,
+    getClient(link.clientId)?.ghlContactId,
   );
 
   revalidatePath(`/p/${token}`);

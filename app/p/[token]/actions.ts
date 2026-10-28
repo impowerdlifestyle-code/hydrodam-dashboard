@@ -161,7 +161,7 @@ export async function acceptEstimateFromPortal(
     }
   }
 
-  await syncTransition({ entity: "quote", from: "sent", to: "approved" }, client?.hubspotContactId, {
+  await syncTransition({ entity: "quote", from: "sent", to: "approved" }, client?.ghlContactId, {
     note: `Customer accepted QuickBooks estimate ${estimate.docNumber ? `#${estimate.docNumber}` : ""} (${money(estimate.totalCents, true)}) and signed the agreement online.`,
   });
 

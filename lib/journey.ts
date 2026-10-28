@@ -7,13 +7,13 @@ import type { Client } from "@/lib/types";
  *
  * This used to be an inline expression over Supabase quotes and jobs, computed
  * separately on the client page and in the customer portal. A contact that only
- * exists in HubSpot has neither, so all ~3,000 of them rendered at step one
+ * exists in the CRM has neither, so all of them rendered at step one
  * regardless of what the CRM said — `UNQUALIFIED`, `Future Follow Up` and a
  * live deal all painted the same stepper.
  *
  * Order of authority: a quote or job in our own database beats the CRM, because
  * it is a thing we did rather than a label someone typed. Only when there is no
- * such record do we fall back to HubSpot's lead status and deal stage.
+ * such record do we fall back to their GHL pipeline stage.
  */
 export type Journey = {
   /** Index into JOURNEY of the step in progress; earlier steps render done. */
@@ -39,19 +39,17 @@ function fromCrm(client: Client): Journey {
     return { current: 0, applicable: false, caption: label, source: "crm" };
   }
 
-  // A won deal is the one CRM signal that means money was committed, so it
-  // outranks the lead status sitting next to it.
+  // A won or Invoice Paid opportunity is the one CRM signal that means money
+  // was committed, so it outranks the stage label.
   if (client.paid) {
-    return client.paid.via === "lead_status_invoice_paid"
-      ? { current: 4, applicable: true, caption: "Invoice paid in HubSpot", source: "crm" }
-      : { current: 3, applicable: true, caption: "Closed won in HubSpot", source: "crm" };
+    return { current: 4, applicable: true, caption: "Invoice paid in GHL", source: "crm" };
   }
 
   switch (client.crmStatus) {
     case "assessed":
-      // "Itimized Estimate Pending" means the visit happened and the number is
-      // being worked out; "Awiting Customer Measurements" is a step behind it.
-      return client.crmStatusLabel === "Awiting Customer Measurements"
+      // "Itemized Estimate Pending" means the visit happened and the number is
+      // being worked out; "Awaiting Measurements" is a step behind it.
+      return client.crmStatusLabel === "Awaiting Measurements"
         ? { current: 1, applicable: true, caption: label, source: "crm" }
         : { current: 2, applicable: true, caption: label, source: "crm" };
     case "assessment_scheduled":
@@ -105,7 +103,7 @@ export function portalJourney(
 
   let current = office.current <= 1 ? 0 : office.current - 1;
   if (office.current === 6) current = 6;
-  // Invoice paid in HubSpot means the paperwork is behind them, whatever else the CRM says.
+  // Invoice paid in GHL means the paperwork is behind them, whatever else the CRM says.
   if (client.paid && current < 4) current = 4;
 
   if (facts.assessmentDone && current < 1) current = 1;

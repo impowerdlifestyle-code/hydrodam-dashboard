@@ -5,7 +5,7 @@ import { crmStatus, db, ensureData, invoicesFor, jobsFor, liveClients, paidClien
 import { compactMoney, money, phoneDisplay, relative } from "@/lib/format";
 
 export const dynamic = "force-dynamic";
-// First render of a cold instance pages ~3,000 HubSpot contacts.
+// First render of a cold instance pages ~3,400 GHL contacts.
 export const maxDuration = 60;
 export const metadata = { title: "Clients · HydroDam Ops" };
 
@@ -55,7 +55,7 @@ export default async function ClientsPage({
         title="Clients"
         subtitle={
           crm.live
-            ? `Live from HubSpot — refreshed ${relative(crm.fetchedAt!)}.`
+            ? `Live from GHL, refreshed ${relative(crm.fetchedAt!)}.`
             : "Every property, job and dollar, by customer."
         }
       
@@ -86,7 +86,7 @@ export default async function ClientsPage({
             paidRoster.length
               ? `${compactMoney(paidTotal)} paid, website ranges where no invoice amount exists`
               : crm.live
-                ? "nothing in HubSpot is marked won or customer yet"
+                ? "no GHL opportunity is won or at Invoice Paid yet"
                 : undefined
           }
           accent={paidRoster.length ? "good" : "warn"}
@@ -105,13 +105,13 @@ export default async function ClientsPage({
             Paid clients
           </h2>
           <p className="text-xs text-ink-faint">
-            A closed-won deal, a contact HubSpot has moved to the customer stage, or a lead status of Invoice Paid.
+            A GHL opportunity that is won or sits at Invoice Paid.
           </p>
         </div>
         <Panel>
           {paidRoster.length === 0 ? (
             <div className="px-4 py-8 text-center">
-              <p className="text-sm text-ink-dim">No client in HubSpot is marked as paid.</p>
+              <p className="text-sm text-ink-dim">No client in GHL is marked as paid.</p>
               <p className="mx-auto mt-2 max-w-md text-xs text-ink-faint">
                 All {crm.contactCount?.toLocaleString() ?? "—"} contacts sit at the lead or
                 opportunity stage, and every deal is still in Appointment Scheduled. This list
@@ -142,7 +142,7 @@ export default async function ClientsPage({
                       </Td>
                       <Td className="text-xs">{prop?.city ?? "—"}</Td>
                       <Td className="text-xs">
-                        {c.paid?.via === "closed_won_deal" ? "Closed-won deal" : c.paid?.via === "lead_status_invoice_paid" ? "Invoice Paid" : "Customer stage"}
+                        {c.paid?.via === "opportunity_won" ? "Won opportunity" : "Invoice Paid stage"}
                       </Td>
                       <Td className="text-xs">{c.paid?.at ? relative(c.paid.at) : "—"}</Td>
                       <Td align="right" className="font-mono text-sm tabular-nums text-ink">

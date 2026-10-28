@@ -45,7 +45,7 @@ function storageHeaders(): HeadersInit {
 const storage = (path: string) => `${process.env.SUPABASE_URL}/storage/v1${path}`;
 
 export async function listDocuments(clientId: string, opts: { clientVisibleOnly?: boolean } = {}): Promise<ClientDocument[]> {
-  if (!SUPABASE_LIVE || clientId.startsWith("hs_")) return [];
+  if (!SUPABASE_LIVE || clientId.startsWith("ghl_")) return [];
   const q: Record<string, string> = { select: COLS, client_id: `eq.${clientId}`, order: "created_at.desc" };
   if (opts.clientVisibleOnly) q.visible_to_client = "is.true";
   return pg.select<ClientDocument>("client_documents", q);

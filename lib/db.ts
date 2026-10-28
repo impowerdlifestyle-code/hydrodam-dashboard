@@ -1,6 +1,6 @@
 import "server-only";
 import { buildSeed } from "@/lib/seed";
-import { CRM_LIVE, fetchCrm } from "@/lib/hubspot";
+import { CRM_LIVE, fetchCrm } from "@/lib/ghl-crm";
 import { dayKey, phoneDisplay, todayKey } from "@/lib/format";
 import { phoneKey, toE164 } from "@/lib/telnyx";
 import * as pg from "@/lib/supabase";
@@ -33,7 +33,7 @@ export const DB_LIVE = SUPABASE_LIVE;
 // invisible to the Inbox that renders it.
 const SNAPSHOT = Symbol.for("hydrodam.snapshot");
 const HYDRATION = Symbol.for("hydrodam.hydration");
-// HubSpot lead id -> the Postgres client it was folded into, so old links still open.
+// GHL lead id -> the Postgres client it was folded into, so old links still open.
 const FOLDED = Symbol.for("hydrodam.folded");
 
 type Hydration = { loadedAt: number; generation: number; inFlight: Promise<void> | null };
@@ -87,14 +87,14 @@ export function invalidate(): void {
 
 // ---------------------------------------------------------------------- CRM
 //
-// HubSpot holds ~3,000 contacts and remains the lead list. A contact becomes a
+// GHL holds ~3,400 contacts and is the lead list. A contact becomes a
 // Postgres client only when ops does something durable with it, so the two
-// sources are merged for display: Postgres first, then any HubSpot lead that
+// sources are merged for display: Postgres first, then any GHL lead that
 // has not been promoted.
 
 const CRM_TTL_MS = 5 * 60_000;
 
-/** Forces the next read to go back to HubSpot. Pair with revalidateTag("crm") so the data cache drops too. */
+/** Forces the next read to go back to GHL. Pair with revalidateTag("crm") so the data cache drops too. */
 export function invalidateCrm(): void {
   crmLoadedAt = 0;
 }
@@ -113,7 +113,7 @@ export const crmStatus = () => ({
   fetchedAt: crmCache?.fetchedAt,
 });
 
-/** Clients HubSpot marks as won or customer. See `Client["paid"]`. */
+/** Clients with a won or Invoice Paid opportunity in GHL. See `Client["paid"]`. */
 export const paidClients = (): Client[] => liveClients().filter((c) => c.paid);
 
 async function ensureCrmCache(): Promise<void> {
@@ -139,17 +139,17 @@ async function ensureCrmCache(): Promise<void> {
   return crmInFlight;
 }
 
-/** Postgres rows first; unpromoted HubSpot leads layered on top for display. */
+/** Postgres rows first; unpromoted GHL leads layered on top for display. */
 function mergeCrm(snap: Snapshot): void {
   if (!crmCache) return;
 
   const promotedContacts = new Set<string>();
-  for (const c of snap.clients) if (c.hubspotContactId) promotedContacts.add(c.hubspotContactId);
+  for (const c of snap.clients) if (c.ghlContactId) promotedContacts.add(c.ghlContactId);
 
   const promotedRequests = new Set<string>();
   for (const r of snap.requests) if (r.externalId) promotedRequests.add(r.externalId);
 
-  // The same person reaching us by the website form and through HubSpot is one
+  // The same person reaching us by the website form and through GHL is one
   // client. A lead whose email or phone is already on a Postgres row folds into
   // that row, and its requests move onto it, so lists show them once.
   const byEmail = new Map<string, string>();
@@ -161,7 +161,7 @@ function mergeCrm(snap: Snapshot): void {
   }
   const foldedInto = new Map<string, string>();
   const leads = crmCache.clients.filter((c) => {
-    if (c.hubspotContactId && promotedContacts.has(c.hubspotContactId)) return false;
+    if (c.ghlContactId && promotedContacts.has(c.ghlContactId)) return false;
     const key = phoneKey(c.phone);
     const match = (c.email && byEmail.get(c.email.trim().toLowerCase())) || (key.length === 10 ? byPhone.get(key) : undefined);
     if (match) foldedInto.set(c.id, match);
@@ -175,8 +175,9 @@ function mergeCrm(snap: Snapshot): void {
       target.paid ??= lead.paid;
       target.crmStatus ??= lead.crmStatus;
       target.crmStatusLabel ??= lead.crmStatusLabel;
-      target.hubspotDealId ??= lead.hubspotDealId;
-      target.hubspotDealStage ??= lead.hubspotDealStage;
+      target.ghlContactId ??= lead.ghlContactId;
+      target.ghlOpportunityId ??= lead.ghlOpportunityId;
+      target.crmStageName ??= lead.crmStageName;
     }
   }
   const leadIds = new Set(leads.map((c) => c.id));
@@ -208,7 +209,7 @@ export async function ensureData(opts: { fresh?: boolean } = {}): Promise<void> 
     // Without Postgres the seed IS the snapshot, so a re-merge would duplicate
     // every lead. Rebuild the CRM half from the seeded rows each time instead.
     snap.clients = snap.clients.filter((c) => c.demo || c.leadSource === SMS_LEAD_SOURCE);
-    snap.properties = snap.properties.filter((p) => !p.id.startsWith("hsp_"));
+    snap.properties = snap.properties.filter((p) => !p.id.startsWith("ghlp_"));
     snap.requests = snap.requests.filter((r) => r.demo);
     mergeCrm(snap);
     return;
@@ -255,16 +256,16 @@ export const liveRequests = (): ServiceRequest[] => db().requests.filter((r) => 
 /**
  * Lookups accept either id a row has ever had.
  *
- * A HubSpot lead is `hs_<contact>` until ops touches it, at which point it
+ * A GHL lead is `ghl_<contact>` until ops touches it, at which point it
  * becomes a Postgres uuid and disappears from the merged lead list. Every link
  * already rendered, every bookmark and every in-flight action still carries the
  * old id, so these resolve it rather than 404-ing on work the user just did.
  */
 export const getClient = (id: string): Client | undefined => {
   const found = db().clients.find((c) => c.id === id);
-  if (found || !id.startsWith("hs_")) return found;
+  if (found || !id.startsWith("ghl_")) return found;
   const folded = host()[FOLDED]?.get(id);
-  return db().clients.find((c) => c.hubspotContactId === id.slice(3) || c.id === folded);
+  return db().clients.find((c) => c.ghlContactId === id.slice(4) || c.id === folded);
 };
 export const getProperty = (id: string): Property | undefined => db().properties.find((p) => p.id === id);
 export const getQuote = (id: string): Quote | undefined => db().quotes.find((q) => q.id === id);
@@ -273,7 +274,7 @@ export const getInvoice = (id: string): Invoice | undefined => db().invoices.fin
 export const getVisit = (id: string): Visit | undefined => db().visits.find((v) => v.id === id);
 export const getRequest = (id: string): ServiceRequest | undefined =>
   db().requests.find((r) => r.id === id) ??
-  (id.startsWith("hsr_") ? db().requests.find((r) => r.externalId === id) : undefined);
+  (id.startsWith("ghlr_") ? db().requests.find((r) => r.externalId === id) : undefined);
 export const getStaff = (id: string): Staff | undefined => db().staff.find((s) => s.id === id);
 export const getConversation = (id: string): Conversation | undefined => db().conversations.find((c) => c.id === id);
 
@@ -281,13 +282,13 @@ export const getConversation = (id: string): Conversation | undefined => db().co
  * How a request is referred to on screen.
  *
  * Only rows in the ledger own a number — it comes from `document_counters` and
- * a person can quote it back to you. A HubSpot lead is numbered in-process
+ * a person can quote it back to you. A GHL lead is numbered in-process
  * from 1000 purely to fill the field, so it both collides with the real
  * sequence (request #1000 was two different people) and shifts whenever the
  * CRM sweep returns contacts in a different order. Never show it as an id.
  */
 export const requestRef = (r: ServiceRequest, style: "full" | "short" = "full"): string => {
-  if (r.id.startsWith("hsr_")) return style === "full" ? "HubSpot lead" : "lead";
+  if (r.id.startsWith("ghlr_")) return style === "full" ? "GHL lead" : "lead";
   return style === "full" ? `Request #${r.number}` : `#${r.number}`;
 };
 
@@ -468,7 +469,7 @@ export type Metrics = {
   avgTicketCents: number;
   activeJobs: number;
   slowResponses: number;
-  /** HubSpot contacts that reached Invoice Paid this month, and what that was worth. */
+  /** GHL contacts that reached Invoice Paid this month, and what that was worth. */
   paidThisMonth: number;
   paidThisMonthCents: number;
   paidThisMonthEstimated: boolean;
@@ -604,11 +605,10 @@ export function crewUtilization(): { staffId: string; name: string; minutes: num
 // holds rather than an optimistic copy. Without a database they fall back to
 // mutating the snapshot in place, which is enough to click through locally.
 
-/** A HubSpot lead has no Postgres row until ops touches it. This is that touch. */
 /**
  * The real clients-table id for something the UI is holding, WITHOUT promoting.
  *
- * `realClientId` creates a client row for a HubSpot lead that does not have one
+ * `realClientId` creates a client row for a GHL lead that does not have one
  * yet, which is right when the caller is about to write something that needs a
  * client. It is wrong for a read, or for a revoke — undefined here means "no
  * such row", not "make one".
@@ -616,15 +616,15 @@ export function crewUtilization(): { staffId: string; name: string; minutes: num
 export function existingClientId(clientId: string): string | undefined {
   const client = getClient(clientId);
   if (!client) return undefined;
-  if (!DB_LIVE || !client.id.startsWith("hs_")) return client.id;
-  return db().clients.find((c) => c.hubspotContactId === client.hubspotContactId && !c.id.startsWith("hs_"))?.id;
+  if (!DB_LIVE || !client.id.startsWith("ghl_")) return client.id;
+  return db().clients.find((c) => c.ghlContactId === client.ghlContactId && !c.id.startsWith("ghl_"))?.id;
 }
 
 export async function realClientId(clientId: string): Promise<{ clientId: string; propertyId?: string }> {
   const client = getClient(clientId);
   if (!client) throw new Error(`No client ${clientId}`);
   // Already promoted (or never a lead): getClient resolved it to the real row.
-  if (!DB_LIVE || !client.id.startsWith("hs_")) {
+  if (!DB_LIVE || !client.id.startsWith("ghl_")) {
     return { clientId: client.id, propertyId: propertyFor(client.id)?.id };
   }
 
@@ -637,13 +637,13 @@ export async function realClientId(clientId: string): Promise<{ clientId: string
 export async function realRequestId(requestId: string): Promise<{ requestId: string; clientId: string; propertyId?: string }> {
   const req = getRequest(requestId);
   if (!req) throw new Error(`No request ${requestId}`);
-  if (!DB_LIVE || !req.id.startsWith("hsr_")) {
+  if (!DB_LIVE || !req.id.startsWith("ghlr_")) {
     const { clientId, propertyId } = await realClientId(req.clientId);
     return { requestId: req.id, clientId, propertyId: req.propertyId ?? propertyId };
   }
 
   const { clientId, propertyId } = await realClientId(req.clientId);
-  const id = await promoteRequest(req, clientId, propertyId);
+  const id = await promoteRequest(req, clientId, propertyId, getClient(req.clientId)?.ghlOpportunityId);
   invalidate();
   return { requestId: id, clientId, propertyId };
 }
@@ -867,7 +867,7 @@ export async function approveQuote(quoteId: string, signerName: string, ip: stri
 /**
  * The service address.
  *
- * HubSpot holds a street address for 140 of ~3,000 contacts, so for most leads
+ * GHL holds a street address for about 170 of ~3,400 contacts, so for most leads
  * this is where the address first exists. Writing one promotes the lead to a
  * real client, because a property has to hang off a row that will still be
  * there tomorrow.
@@ -1210,7 +1210,7 @@ export const nowISO = (): string => new Date().toISOString();
 //
 // Telnyx is the system of record for the message itself; this snapshot is the
 // working copy the Inbox renders. Everything here is keyed off the last ten
-// digits of a phone number, because HubSpot stores them however they were typed.
+// digits of a phone number, because CRM rows store them however they were typed.
 
 /** Lead source stamped on clients we first met over SMS. */
 export const SMS_LEAD_SOURCE = "Inbound SMS";
@@ -1314,7 +1314,7 @@ export function setSmsConsent(clientId: string, consented: boolean): Client | un
  * `reply` is a human answering a thread the customer opened — allowed unless
  * they have opted out. `transactional` is anything we start about their own
  * project, and needs a recorded yes on that channel. `marketing` needs its own
- * recorded consent, which no HubSpot contact currently has, so the composer
+ * recorded consent, which no CRM-only contact has, so the composer
  * stays honest about it. Consent is checked before the demo flag so a seeded
  * client still shows the reason a real one would get.
  */
