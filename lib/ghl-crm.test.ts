@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { paidFrom, statusFor } from "@/lib/ghl-crm";
+import { createdAtFor, paidFrom, statusFor } from "@/lib/ghl-crm";
 import { stageByName, type GhlOpportunity, type SalesStageName } from "@/lib/ghl";
 
 const opp = (stage: SalesStageName, status: GhlOpportunity["status"] = "open", extra: Partial<GhlOpportunity> = {}): GhlOpportunity => ({
@@ -41,4 +41,13 @@ test("a value equal to the calculator midpoint is flagged estimated; no value fa
   assert.equal(paidFrom([opp("Invoice Paid", "won", { name, monetaryValue: 7450 })])?.estimated, true);
   assert.deepEqual(paidFrom([opp("Invoice Paid", "won", { name, monetaryValue: 0 })]), { via: "opportunity_won", at: undefined, amountCents: 745000, estimated: true });
   assert.deepEqual(paidFrom([opp("Invoice Paid", "won")]), { via: "opportunity_won", at: undefined, amountCents: undefined, estimated: false });
+});
+
+test("createdAt uses the HubSpot created date field, else dateAdded", () => {
+  const dateAdded = "2026-10-28T17:52:09.279Z";
+  assert.equal(createdAtFor({ dateAdded, customFields: [{ id: "7xlB1IOxvN7xKxsbqjee", value: "2026-09-07T00:00:00.000Z" }] }), "2026-09-07T00:00:00.000Z");
+  assert.equal(createdAtFor({ dateAdded, customFields: [{ id: "7xlB1IOxvN7xKxsbqjee", value: "2024-03-15" }] }), "2024-03-15T00:00:00.000Z");
+  assert.equal(createdAtFor({ dateAdded, customFields: [{ id: "7xlB1IOxvN7xKxsbqjee", value: "not a date" }] }), dateAdded);
+  assert.equal(createdAtFor({ dateAdded, customFields: [{ id: "other", value: "2024-03-15" }] }), dateAdded);
+  assert.equal(createdAtFor({ dateAdded }), dateAdded);
 });

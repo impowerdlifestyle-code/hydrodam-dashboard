@@ -28,6 +28,7 @@ console.log(JSON.stringify({
     withAmount: paid.filter((c) => c.paid?.amountCents).length,
     estimated: paid.filter((c) => c.paid?.estimated).length,
   },
+  createdBeforeImportStart: snap.clients.filter((c) => c.createdAt < "2026-09-18").length,
   createdAtRange: [snap.clients.map((c) => c.createdAt).sort()[0], snap.clients.map((c) => c.createdAt).sort().at(-1)],
   sample: snap.requests.filter((_, i) => i % Math.floor(snap.requests.length / 5) === 0).slice(0, 5).map((r) => {
     const c = snap.clients.find((x) => x.id === r.clientId)!;

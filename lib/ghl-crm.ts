@@ -34,8 +34,22 @@ type GhlContact = {
   tags?: string[];
   dateAdded?: string;
   dateUpdated?: string;
+  customFields?: { id: string; value?: unknown }[];
   searchAfter?: unknown[];
 };
+
+/** Custom field holding the original HubSpot createdate, set on migrated contacts. */
+const HUBSPOT_CREATED_FIELD = "7xlB1IOxvN7xKxsbqjee";
+
+/** When we first met them: the HubSpot createdate for a migrated contact, else when GHL added them. */
+export function createdAtFor(c: Pick<GhlContact, "customFields" | "dateAdded">): string {
+  const raw = c.customFields?.find((f) => f.id === HUBSPOT_CREATED_FIELD)?.value;
+  if (typeof raw === "string" && raw) {
+    const iso = /^\d{4}-\d{2}-\d{2}$/.test(raw) ? `${raw}T00:00:00.000Z` : raw;
+    if (!Number.isNaN(Date.parse(iso))) return new Date(iso).toISOString();
+  }
+  return c.dateAdded ?? new Date().toISOString();
+}
 
 /**
  * Contacts with no opportunity carry their old HubSpot lead status as a
@@ -204,7 +218,7 @@ export async function buildCrmSnapshot(): Promise<CrmSnapshot> {
     const opp = primaryOpportunity(opps);
     const { status, label } = statusFor(c, opp);
     const name = displayName(c);
-    const createdAt = c.dateAdded ?? new Date().toISOString();
+    const createdAt = createdAtFor(c);
     const leadSource = c.source?.trim() || (c.tags?.includes("hubspot-import") ? "CRM import" : "GHL");
     const street = (c.address1 ?? c.address)?.trim();
 
