@@ -40,7 +40,7 @@ export default async function PortalPage({ params }: { params: Promise<{ token: 
 
   // The cached snapshot is enough to show the page; booking re-checks the slot
   // against fresh rows. Only a client created since that snapshot, as happens
-  // when minting a link promotes a HubSpot lead, forces a reload.
+  // when minting a link promotes a GHL lead, forces a reload.
   await ensureData();
   if (!getClient(clientId)) await ensureData({ fresh: true });
 

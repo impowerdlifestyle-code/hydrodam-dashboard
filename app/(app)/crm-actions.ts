@@ -4,7 +4,7 @@ import { revalidatePath, revalidateTag } from "next/cache";
 import { invalidate, invalidateCrm, ensureData } from "@/lib/db";
 import { requireSession } from "@/lib/session";
 
-/** "Refresh from HubSpot" on the Requests and Clients pages. */
+/** "Refresh from GHL" on the Requests and Clients pages. */
 export async function refreshCrmAction(): Promise<{ ok: boolean; message: string }> {
   await requireSession();
   revalidateTag("crm", "max");
@@ -12,5 +12,5 @@ export async function refreshCrmAction(): Promise<{ ok: boolean; message: string
   invalidate();
   await ensureData({ fresh: true });
   revalidatePath("/", "layout");
-  return { ok: true, message: "Refreshed from HubSpot." };
+  return { ok: true, message: "Refreshed from GHL." };
 }

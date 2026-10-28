@@ -24,7 +24,7 @@ const quoted = (v: string) => `"${v.replace(/"/g, "")}"`;
 
 /**
  * Every email and text on record for this client, both directions, newest
- * first. Matched on client_id and also on their address, because a HubSpot
+ * first. Matched on client_id and also on their address, because a GHL
  * lead that was never promoted has no Postgres id and older rows were written
  * without one.
  */

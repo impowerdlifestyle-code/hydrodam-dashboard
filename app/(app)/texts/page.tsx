@@ -8,7 +8,7 @@ import { textRoster, type ConsentState } from "@/lib/sms-copilot";
 import { telnyxStatus } from "@/lib/telnyx";
 
 export const dynamic = "force-dynamic";
-// First render of a cold instance pages ~3,000 HubSpot contacts.
+// First render of a cold instance pages ~3,400 GHL contacts.
 export const maxDuration = 60;
 export const metadata = { title: "Texts · HydroDam Ops" };
 

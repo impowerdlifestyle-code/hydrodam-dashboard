@@ -2,7 +2,7 @@
 // time as the agreement) and the installation QA checklist (crew-facing).
 //
 // Both are plain data so Mady can add or reword a question without touching a
-// component. Ids are stored in the HubSpot record and must stay stable — change
+// component. Ids are stored with each submission and must stay stable: change
 // an id and past submissions stop lining up with their question.
 
 export type Field = {

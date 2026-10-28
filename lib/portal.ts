@@ -159,7 +159,7 @@ const LOGIN_MAX_PER_WINDOW = 3;
  *
  * Every attempt is recorded, matched or not, and the reply to the browser is
  * the same either way, so the form cannot be used to check which emails have
- * a project. A HubSpot-only lead becomes a client row on first sign-in, which
+ * a project. A GHL-only lead becomes a client row on first sign-in, which
  * is the same promotion the office performs when it first touches them.
  */
 export async function requestPortalLogin(

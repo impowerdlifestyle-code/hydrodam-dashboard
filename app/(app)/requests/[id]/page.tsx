@@ -18,7 +18,7 @@ const NEXT_STATUS: Record<RequestStatus, RequestStatus[]> = {
 };
 
 export const dynamic = "force-dynamic";
-// First render of a cold instance pages ~3,000 HubSpot contacts.
+// First render of a cold instance pages ~3,400 GHL contacts.
 export const maxDuration = 60;
 
 export default async function RequestDetail({ params }: { params: Promise<{ id: string }> }) {
@@ -89,7 +89,7 @@ export default async function RequestDetail({ params }: { params: Promise<{ id: 
                   {booked.assignedTo.length ? booked.assignedTo.map(staffName).join(", ") : "Nobody assigned yet"}
                 </p>
                 <p className="mt-3 text-xs text-ink-faint">
-                  Cancelling takes it off the calendar and puts the lead back to contacted, here and in HubSpot. The customer is not messaged.
+                  Cancelling takes it off the calendar and puts the lead back to contacted, here and in GHL. The customer is not messaged.
                 </p>
                 <div className="mt-3">
                   <OpsButton input={{ kind: "visit.cancelAssessment", id: booked.id }} confirm="Click again to cancel it" icon="x">

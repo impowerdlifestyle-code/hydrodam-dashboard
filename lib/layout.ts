@@ -10,7 +10,7 @@ export const PANELS = {
   today: "Today on the board: every visit scheduled today with crew and status",
   attention: "Needs you: new requests, unread messages, overdue invoices, unscheduled visits",
   queue: "My queue: the requests assigned to whoever is looking, grouped by status",
-  requests: "Newest requests from the website and HubSpot",
+  requests: "Newest requests from the website and GHL",
   inbox: "Latest text and email threads",
   crew: "Who is on the clock and what each crew member has today",
   checklists: "Checklists and SOPs built for this role",

@@ -29,7 +29,7 @@ function Stats() {
       <StatCard
         label="Won this month"
         value={compactMoney(m.wonThisMonthCents)}
-        sub={m.paidThisMonth ? `${m.paidThisMonth} invoice${m.paidThisMonth === 1 ? "" : "s"} paid in HubSpot${m.paidThisMonthEstimated ? ", some values from the website range" : ""}` : `${m.closeRatePct}% close rate`}
+        sub={m.paidThisMonth ? `${m.paidThisMonth} invoice${m.paidThisMonth === 1 ? "" : "s"} paid in GHL${m.paidThisMonthEstimated ? ", some values from the website range" : ""}` : `${m.closeRatePct}% close rate`}
         accent="good"
         href="/clients?v=customers"
       />

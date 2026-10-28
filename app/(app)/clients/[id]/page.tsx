@@ -18,7 +18,7 @@ import { longDate, money, phoneDisplay, shortDate, timeRange } from "@/lib/forma
 import { scheduleHref, upcomingAssessment } from "@/lib/booking";
 
 export const dynamic = "force-dynamic";
-// First render of a cold instance pages ~3,000 HubSpot contacts.
+// First render of a cold instance pages ~3,400 GHL contacts.
 export const maxDuration = 60;
 
 export default async function ClientDetail({ params }: { params: Promise<{ id: string }> }) {
@@ -40,7 +40,7 @@ export default async function ClientDetail({ params }: { params: Promise<{ id: s
   const openBalance = invoices.reduce((s, i) => s + (i.totalCents - i.amountPaidCents), 0);
 
   // Where they sit in the customer-facing journey — ours if we have a quote or
-  // job for them, HubSpot's lead status and deal stage if we do not.
+  // job for them, their GHL pipeline stage if we do not.
   const journey = journeyFor(client);
 
   return (
@@ -69,13 +69,13 @@ export default async function ClientDetail({ params }: { params: Promise<{ id: s
             {journey.caption && (
               <p className="mt-3 text-xs text-ink-faint">
                 {journey.caption}
-                {journey.source === "crm" && " · from HubSpot"}
+                {journey.source === "crm" && " · from GHL"}
               </p>
             )}
           </>
         ) : (
           <p className="text-sm text-ink-dim">
-            Not on the journey — HubSpot has this contact as{" "}
+            Not on the journey: GHL has this contact as{" "}
             <span className="text-ink">{journey.caption ?? "unqualified"}</span>.
           </p>
         )}
@@ -143,7 +143,7 @@ export default async function ClientDetail({ params }: { params: Promise<{ id: s
             <SectionLabel>Service address</SectionLabel>
             {!prop && (
               <p className="mb-4 text-xs leading-relaxed text-warn">
-                HubSpot has no street address for this contact, and nothing downstream can happen
+                GHL has no street address for this contact, and nothing downstream can happen
                 without one — a visit needs somewhere to go and a quote needs a property to price.
               </p>
             )}

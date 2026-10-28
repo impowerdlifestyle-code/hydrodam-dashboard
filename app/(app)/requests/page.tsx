@@ -8,7 +8,7 @@ import { money, relative } from "@/lib/format";
 import type { ServiceRequest } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
-// First render of a cold instance pages ~3,000 HubSpot contacts.
+// First render of a cold instance pages ~3,400 GHL contacts.
 export const maxDuration = 60;
 export const metadata = { title: "Requests · HydroDam Ops" };
 
@@ -30,8 +30,9 @@ const STATUS_RANK: Record<string, number> = { assessed: 0, assessment_scheduled:
 const DAY = 86_400_000;
 
 /**
- * The last time anyone was in touch: HubSpot's last activity date on a CRM
- * lead, or the newest message on any thread with them, whichever is later.
+ * The latest of: when GHL last changed a CRM lead, our first response, or the
+ * newest message on any thread with them. GHL's date moves on any contact
+ * edit, so the column says "Last update", not "last contacted".
  */
 function lastTouch(r: ServiceRequest, threads: Map<string, string>): string | undefined {
   return [r.lastTouchAt, r.firstResponseAt, threads.get(r.clientId)].filter(Boolean).sort().at(-1);
@@ -109,17 +110,17 @@ export default async function RequestsPage({
         title="Requests"
         subtitle={
           crm.live
-            ? `Live from HubSpot — ${crm.contactCount?.toLocaleString()} contacts, refreshed ${relative(crm.fetchedAt!)}. One line per person.`
+            ? `Live from GHL: ${crm.contactCount?.toLocaleString()} contacts, refreshed ${relative(crm.fetchedAt!)}. One line per person.`
             : "Every inbound lead from the website, calculator and phone. One line per person."
         }
         action={crm.live ? <RefreshCrm /> : undefined}
       />
 
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <StatCard label="Never contacted" value={neverContacted} sub="still New in HubSpot" accent={neverContacted ? "bad" : "good"} href="/requests?f=new" />
-        <StatCard label="Measurement booked" value={measurementBooked} sub="Measurement Scheduled in HubSpot" accent="teal" />
+        <StatCard label="Never contacted" value={neverContacted} sub="still New Lead in GHL" accent={neverContacted ? "bad" : "good"} href="/requests?f=new" />
+        <StatCard label="Measurement booked" value={measurementBooked} sub="Measurement Scheduled in GHL" accent="teal" />
         <StatCard label="Estimate stage" value={estimateStage} sub="Estimate Needed, Pending or Created" accent="ember" />
-        <StatCard label="Paid customers" value={paid} sub="Invoice Paid in HubSpot" accent="good" href="/clients?v=customers" />
+        <StatCard label="Paid customers" value={paid} sub="won or Invoice Paid in GHL" accent="good" href="/clients?v=customers" />
       </div>
 
       <nav className="my-6 flex flex-wrap items-center gap-2">
@@ -195,7 +196,7 @@ export default async function RequestsPage({
                 <Th>Ballpark</Th>
                 <Th>Owner</Th>
                 <Th>Status</Th>
-                <Th align="right">Last touch</Th>
+                <Th align="right">Last update</Th>
                 <Th align="right">Age</Th>
               </tr>
             </thead>

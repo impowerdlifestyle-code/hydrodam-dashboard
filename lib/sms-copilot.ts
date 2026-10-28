@@ -328,7 +328,7 @@ const DECIDED = ["sent_as_is", "sent_edited", "rejected"] as const;
 
 /**
  * The client id a draft is filed under. In live mode that must be a Postgres
- * row; a HubSpot-only lead has none, and has no consent either, so there is
+ * row; a GHL-only lead has none, and has no consent either, so there is
  * nothing to send and nothing worth promoting them for.
  */
 export function draftClientId(clientId: string): string | undefined {
@@ -530,7 +530,7 @@ export async function draftText(opts: {
   const clientId = draftClientId(opts.client.id);
   if (!clientId) {
     throw new DraftingUnavailable(
-      "This lead only exists in HubSpot. Record their SMS consent on the client page first, which adds them to the database."
+      "This lead only exists in GHL. Record their SMS consent on the client page first, which adds them to the database."
     );
   }
 

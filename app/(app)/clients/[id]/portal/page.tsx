@@ -5,7 +5,7 @@ import { PageHeader } from "@/components/ui";
 import { ensureData, getClient } from "@/lib/db";
 
 export const dynamic = "force-dynamic";
-// First render of a cold instance pages ~3,000 HubSpot contacts.
+// First render of a cold instance pages ~3,400 GHL contacts.
 export const maxDuration = 60;
 
 /**

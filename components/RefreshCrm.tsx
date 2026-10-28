@@ -19,7 +19,7 @@ export function RefreshCrm() {
         onClick={() => start(async () => { const r = await refreshCrmAction(); setNote(r.message); router.refresh(); })}
         className={buttonClass("outline", "sm")}
       >
-        <Icon name="refresh" size={13} /> {pending ? "Pulling from HubSpot…" : "Refresh from HubSpot"}
+        <Icon name="refresh" size={13} /> {pending ? "Pulling from GHL…" : "Refresh from GHL"}
       </button>
     </span>
   );
