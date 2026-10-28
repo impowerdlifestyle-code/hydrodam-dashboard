@@ -363,6 +363,7 @@ async function dispatch(input: OpsInput): Promise<OpsResult> {
       if (before && after && before.status !== after.status) {
         await syncTransition({ entity: "invoice", from: before.status, to: after.status }, contactFor(before.clientId), {
           note: `Payment of $${(input.amountCents / 100).toFixed(2)} by ${input.method} on invoice #${before.number}. Recorded in HydroDam Ops.`,
+          paidCents: after.status === "paid" ? after.totalCents : undefined,
         });
       }
       return {

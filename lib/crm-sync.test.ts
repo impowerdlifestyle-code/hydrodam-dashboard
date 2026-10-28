@@ -226,3 +226,22 @@ test("unbook leaves a lead the office has moved on alone, but still notes it", a
   await unbookAssessment("c1", "Cancelled.");
   assert.deepEqual(writes().map((c) => c.url), ["https://services.leadconnectorhq.com/contacts/c1/notes"]);
 });
+
+test("invoice paid writes the paid invoice total, in dollars, and nothing when there is no amount", async () => {
+  assert.deepEqual(decide(opp("Estimate Created"), { kind: "stage", stage: "Invoice Paid", won: true }, 745_050), {
+    action: "update", id: "opp1", body: { pipelineStageId: id("Invoice Paid"), status: "won", monetaryValue: 7450.5 },
+  });
+  assert.deepEqual(decide(undefined, { kind: "stage", stage: "Invoice Paid", won: true }, 100_000), {
+    action: "create", pipelineStageId: id("Invoice Paid"), status: "won", monetaryValue: 1000,
+  });
+  assert.equal("monetaryValue" in (decide(opp("Estimate Created"), { kind: "stage", stage: "Invoice Paid", won: true }) as { body: object }).body, false);
+  assert.equal("monetaryValue" in (decide(opp("Attempted Contact"), { kind: "stage", stage: "Estimate Created" }, 5000) as { body: object }).body, false);
+});
+
+test("the paid amount reaches the PUT", async () => {
+  searchReturns([opp("Estimate Created")]);
+  ok("PUT", "/opportunities/opp1");
+  effectsReturn([]);
+  await syncTransition({ entity: "invoice", from: "sent", to: "paid" }, "c1", { note: "Paid.", paidCents: 320_000 });
+  assert.deepEqual(writes()[0].body, { pipelineStageId: id("Invoice Paid"), status: "won", monetaryValue: 3200 });
+});

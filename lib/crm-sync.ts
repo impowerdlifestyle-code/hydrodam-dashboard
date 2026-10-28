@@ -16,7 +16,8 @@ import { SUPABASE_LIVE } from "@/lib/supabase";
  *    no-op, and a won opportunity is never touched.
  *  - A lost/declined can be recorded from any open state.
  *  - With no opportunity, one is created at the target stage. Money is never
- *    invented: no monetaryValue is written from here.
+ *    invented: monetaryValue is written only when an invoice is paid, and
+ *    only as that invoice's own total.
  *
  * Failures are logged and swallowed. GHL being down is not a reason to fail
  * the write that already landed in our own database.
@@ -42,10 +43,11 @@ type OppState = Pick<GhlOpportunity, "id" | "pipelineStageId" | "status">;
 
 export type Decision =
   | { action: "none"; reason: string }
-  | { action: "create"; pipelineStageId: string; status: OpportunityStatus }
-  | { action: "update"; id: string; body: { pipelineStageId?: string; status?: OpportunityStatus } };
+  | { action: "create"; pipelineStageId: string; status: OpportunityStatus; monetaryValue?: number }
+  | { action: "update"; id: string; body: { pipelineStageId?: string; status?: OpportunityStatus; monetaryValue?: number } };
 
-export function decide(opp: OppState | undefined, target: Target): Decision {
+/** @param paidCents the paid invoice's total, written as monetaryValue only on a move to won. */
+export function decide(opp: OppState | undefined, target: Target, paidCents?: number): Decision {
   if (opp?.status === "won") return { action: "none", reason: `opportunity ${opp.id} is won` };
 
   if (target.kind === "lost") {
@@ -56,7 +58,8 @@ export function decide(opp: OppState | undefined, target: Target): Decision {
 
   const stage = stageByName(target.stage);
   const status: OpportunityStatus = target.won ? "won" : "open";
-  if (!opp) return { action: "create", pipelineStageId: stage.id, status };
+  const money = target.won && paidCents && paidCents > 0 ? { monetaryValue: paidCents / 100 } : {};
+  if (!opp) return { action: "create", pipelineStageId: stage.id, status, ...money };
 
   const current = stageById(opp.pipelineStageId)?.position ?? -1;
   if (stage.position < current) {
@@ -67,7 +70,7 @@ export function decide(opp: OppState | undefined, target: Target): Decision {
   }
   // A lost opportunity at or behind the target is reopened there: the office
   // has just done something forward with this person, such as re-sending a quote.
-  return { action: "update", id: opp.id, body: { pipelineStageId: stage.id, status } };
+  return { action: "update", id: opp.id, body: { pipelineStageId: stage.id, status, ...money } };
 }
 
 /** The one backwards move: a cancelled assessment, only while it still sits where the booking put it. */
@@ -116,6 +119,7 @@ async function apply(contactId: string, decision: Decision, label: string, retar
       locationId: ghlEnv().locationId,
       pipelineStageId: decision.pipelineStageId,
       status: decision.status,
+      ...(decision.monetaryValue ? { monetaryValue: decision.monetaryValue } : {}),
       name: await contactName(contactId),
       contactId,
     });
@@ -164,7 +168,7 @@ async function effectsFor({ entity, from, to }: Transition): Promise<string[]> {
 export async function syncTransition(
   transition: Transition,
   contactId: string | undefined,
-  context: { note?: string } = {},
+  context: { note?: string; paidCents?: number } = {},
 ): Promise<void> {
   if (!contactId || !GHL_LIVE) return;
 
@@ -172,7 +176,7 @@ export async function syncTransition(
   if (target) {
     try {
       const label = `${transition.entity} ${transition.from} -> ${transition.to}`;
-      await apply(contactId, decide(await salesOpportunity(contactId), target), label, (opp) => decide(opp, target));
+      await apply(contactId, decide(await salesOpportunity(contactId), target, context.paidCents), label, (opp) => decide(opp, target, context.paidCents));
     } catch (err) {
       console.warn("[crm-sync] stage push failed", transition, err);
     }
