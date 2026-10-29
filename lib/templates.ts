@@ -84,7 +84,7 @@ export const TEMPLATES: Record<string, Builder> = {
           ? p("Or skip the phone tag: open your project below, pick a time for the assessment that suits you, and follow every step from there. Your itemized estimate and documents will appear on the same page.")
           : "") +
         p("The assessment is how we get you a real number: we measure every opening you want protected, check the ground surface each barrier has to seal against, and confirm what the install actually involves. It takes about an hour.") +
-        p("Want a head start? Reply to this email with the width of each opening you want protected, the height of protection you want, and a clear photo of each opening (front door, garage, sliding doors and so on). Barriers come in heights from 3 to 6 feet, in 1 foot steps. If you have flooded before, we recommend at least 1 foot above that water line.") +
+        p("Want a head start? Reply to this email with the width of each opening you want protected, the height of protection you want, and a clear photo of each opening (front door, garage, sliding doors and so on). Protection heights run from 3 to 6 feet. If you have flooded before, we recommend at least 1 foot above that water line.") +
         p("If a storm is already forecast, call us instead of waiting and we will prioritize you.")
       ),
       cta: c.portalUrl ? { label: "Open your project and book", href: c.portalUrl } : undefined,
