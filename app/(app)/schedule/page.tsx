@@ -4,8 +4,10 @@ import { Avatar, EmptyState, PageHeader, Panel, SectionLabel, StatusPill } from 
 import { RescheduleForm } from "@/components/OpsForms";
 import { OpsButton } from "@/components/Ops";
 import { clientName, db, getStaff, propertyFor, visitsOnKey, ensureData } from "@/lib/db";
+import { ghlOnlyAppointments } from "@/lib/calendar-sync";
+import type { Staff, Visit } from "@/lib/types";
 import {
-  addDaysKey, dayKey, formatKey, hoursInTz, startOfWeekKey, timeOfDay, timeRange, todayKey,
+  addDaysKey, dateTime, dayKey, formatKey, hoursInTz, startOfWeekKey, timeOfDay, timeRange, todayKey,
 } from "@/lib/format";
 
 export const dynamic = "force-dynamic";
@@ -26,9 +28,17 @@ export default async function SchedulePage({ searchParams }: { searchParams: Pro
   const days = Array.from({ length: 7 }, (_, i) => addDaysKey(weekStart, i));
   const today = todayKey();
 
-  const crew = db().staff.filter((s) => s.role === "crew");
+  // Everyone who can be sent out. Emma and Mady do the assessments, and neither
+  // has the crew role, so filtering on it left this screen with nobody to assign.
+  const crew = db().staff.filter((s) => s.active);
   const visits = days.flatMap((d) => visitsOnKey(d));
-  const unassigned = db().visits.filter((v) => v.status === "unscheduled" || v.assignedTo.length === 0);
+  const open = db().visits.filter((v) => ["unscheduled", "scheduled", "confirmed"].includes(v.status));
+  const unassigned = open.filter((v) => v.status === "unscheduled" || v.assignedTo.length === 0);
+  const upcoming = open.filter((v) => v.assignedTo.length > 0 && v.scheduledStart && dayKey(v.scheduledStart) >= today);
+
+  const weekStartMs = Date.parse(`${weekStart}T00:00:00Z`);
+  const fromGhl = await ghlOnlyAppointments(weekStartMs, weekStartMs + 8 * 86_400_000);
+  const ghlOnKey = (key: string) => (fromGhl ?? []).filter((a) => dayKey(a.startISO) === key);
 
   const dayView = view === "day";
   const dayDate = days.includes(today) ? today : days[1];
@@ -73,13 +83,29 @@ export default async function SchedulePage({ searchParams }: { searchParams: Pro
         </div>
       </div>
 
+      {!fromGhl && (
+        <p className="mb-4 rounded-xl border border-ember/40 bg-ember/5 px-4 py-3 text-sm text-ink">
+          The GHL calendar is not loading, so bookings made there may be missing below. Refresh in a minute, or check GHL before you book.
+        </p>
+      )}
+
       {dayView ? (
-        <DayBoard date={dayDate} crew={crew} />
+        <>
+          <DayBoard date={dayDate} crew={crew} />
+          {ghlOnKey(dayDate).length > 0 && (
+            <div className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+              {ghlOnKey(dayDate).map((a) => <GhlCard key={a.id} appointment={a} />)}
+            </div>
+          )}
+        </>
       ) : (
         <div className="-mx-5 overflow-x-auto px-5">
           <div className="grid min-w-[900px] grid-cols-7 gap-2">
             {days.map((day) => {
-              const dayVisits = visitsOnKey(day);
+              const items = [
+                ...visitsOnKey(day).map((visit) => ({ start: Date.parse(visit.scheduledStart), visit })),
+                ...ghlOnKey(day).map((appointment) => ({ start: Date.parse(appointment.startISO), appointment })),
+              ].sort((a, b) => a.start - b.start);
               const isToday = day === today;
               return (
                 <div key={day} className={`rounded-2xl border p-2.5 ${isToday ? "border-line-bright bg-teal/5" : "border-line bg-abyss-2/30"}`}>
@@ -87,10 +113,12 @@ export default async function SchedulePage({ searchParams }: { searchParams: Pro
                     {formatKey(day, { weekday: "short" })} {formatKey(day, { day: "numeric" })}
                   </p>
                   <div className="flex min-h-[7rem] flex-col gap-1.5">
-                    {dayVisits.length === 0 ? (
+                    {items.length === 0 ? (
                       <p className="pt-2 text-center font-mono text-[10px] uppercase tracking-wider text-ink-faint/60">Open</p>
                     ) : (
-                      dayVisits.map((v) => {
+                      items.map((item) => {
+                        if ("appointment" in item) return <GhlCard key={item.appointment.id} appointment={item.appointment} />;
+                        const v = item.visit;
                         const c = v.assignedTo.map((id) => getStaff(id));
                         const lead = c[0];
                         return (
@@ -148,30 +176,64 @@ export default async function SchedulePage({ searchParams }: { searchParams: Pro
             <EmptyState icon="check" title="Everything's assigned" />
           ) : (
             <ul className="flex flex-col gap-2">
-              {unassigned.map((v) => (
-                <li key={v.id} className="rounded-xl border border-dashed border-ember/40 bg-ember/5 p-3">
-                  <p className="text-sm font-semibold text-ink">{clientName(v.clientId)}</p>
-                  <p className="text-xs text-ink-dim">{v.title}</p>
-                  <p className="mt-1 text-[11px] text-ink-faint">{propertyFor(v.clientId)?.city}</p>
-                  <div className="mt-2"><StatusPill status={v.status} /></div>
-                  <div className="mt-3 border-t border-ember/20 pt-3">
-                    <RescheduleForm visitId={v.id} crew={crew} current={v.assignedTo} />
-                  </div>
-                  {v.kind === "assessment" && (v.status === "scheduled" || v.status === "confirmed") && (
-                    <div className="mt-3">
-                      <OpsButton input={{ kind: "visit.cancelAssessment", id: v.id }} confirm="Click again to cancel it" icon="x" variant="ghost">
-                        Cancel assessment
-                      </OpsButton>
-                    </div>
-                  )}
-                </li>
-              ))}
+              {unassigned.map((v) => <VisitCard key={v.id} visit={v} crew={crew} highlight />)}
+            </ul>
+          )}
+        </Panel>
+
+        <Panel className="lg:col-span-3">
+          <SectionLabel>Upcoming visits</SectionLabel>
+          {upcoming.length === 0 ? (
+            <EmptyState icon="calendar" title="Nothing coming up" />
+          ) : (
+            <ul className="grid gap-2 md:grid-cols-2 xl:grid-cols-3">
+              {upcoming.map((v) => <VisitCard key={v.id} visit={v} crew={crew} />)}
             </ul>
           )}
         </Panel>
       </div>
     </>
   );
+}
+
+function VisitCard({ visit: v, crew, highlight }: { visit: Visit; crew: Staff[]; highlight?: boolean }) {
+  return (
+    <li className={`rounded-xl border p-3 ${highlight ? "border-dashed border-ember/40 bg-ember/5" : "border-line/70"}`}>
+      <p className="text-sm font-semibold text-ink">{clientName(v.clientId)}</p>
+      <p className="text-xs text-ink-dim">{v.title}</p>
+      {v.scheduledStart && <p className="mt-1 text-xs tabular-nums text-teal">{dateTime(v.scheduledStart)}</p>}
+      <p className="mt-1 text-[11px] text-ink-faint">{propertyFor(v.clientId)?.city}</p>
+      <div className="mt-2"><StatusPill status={v.status} /></div>
+      <div className="mt-3 border-t border-line/60 pt-3">
+        <RescheduleForm visitId={v.id} crew={crew} current={v.assignedTo} />
+      </div>
+      {v.kind === "assessment" && v.status !== "unscheduled" && (
+        <div className="mt-3">
+          <OpsButton input={{ kind: "visit.cancelAssessment", id: v.id }} confirm="Click again to cancel it" icon="x" variant="ghost">
+            Cancel assessment
+          </OpsButton>
+        </div>
+      )}
+    </li>
+  );
+}
+
+type GhlAppointment = NonNullable<Awaited<ReturnType<typeof ghlOnlyAppointments>>>[number];
+
+/** On the GHL calendar but not a visit here yet. Shown so nobody books over it. */
+function GhlCard({ appointment: a }: { appointment: GhlAppointment }) {
+  const body = (
+    <>
+      <span className="block font-mono text-[10px] tabular-nums text-ember">{timeOfDay(a.startISO)}</span>
+      <span className="mt-0.5 block truncate text-xs font-semibold text-ink">{a.title}</span>
+      <span className="block truncate text-[11px] text-ink-faint">GHL: {a.calendarName}</span>
+      {a.needsAddress && <span className="mt-1 block text-[11px] text-ember">Add a service address</span>}
+    </>
+  );
+  const cls = "block rounded-lg border border-dashed border-ember/40 bg-ember/5 p-2";
+  return a.clientId
+    ? <Link href={`/clients/${a.clientId}`} className={`${cls} transition-colors hover:bg-ember/10`}>{body}</Link>
+    : <div className={cls}>{body}</div>;
 }
 
 function DayBoard({ date, crew }: { date: string; crew: ReturnType<typeof db>["staff"] }) {

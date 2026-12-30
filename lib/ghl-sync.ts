@@ -22,7 +22,7 @@ type GhlContact = {
   dndSettings?: { SMS?: { status?: string }; Email?: { status?: string } };
 };
 
-async function findContact(phone?: string | null, email?: string | null): Promise<GhlContact | undefined> {
+export async function findContact(phone?: string | null, email?: string | null): Promise<GhlContact | undefined> {
   const tries: Record<string, string>[] = [];
   const e164 = phone ? toE164(phone) : "";
   if (e164.length >= 12) tries.push({ number: e164 });

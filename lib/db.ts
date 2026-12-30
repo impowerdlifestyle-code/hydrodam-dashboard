@@ -667,11 +667,11 @@ export async function updateVisit(id: string, patch: Partial<Visit>): Promise<vo
   invalidate();
 }
 
-export async function moveVisit(id: string, startISO: string, staffIds?: string[]): Promise<void> {
+export async function moveVisit(id: string, startISO: string, staffIds?: string[], newEndISO?: string): Promise<void> {
   const v = getVisit(id);
   if (!v) return;
   const durationMs = Math.max(30 * 60_000, Date.parse(v.scheduledEnd) - Date.parse(v.scheduledStart) || 0);
-  const endISO = new Date(Date.parse(startISO) + durationMs).toISOString();
+  const endISO = newEndISO ?? new Date(Date.parse(startISO) + durationMs).toISOString();
 
   if (!DB_LIVE) {
     v.scheduledStart = startISO;

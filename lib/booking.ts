@@ -5,6 +5,7 @@ import {
   realRequestId, saveProperty, updateRequest, updateVisit,
 } from "@/lib/db";
 import { syncTransition, unbookAssessment } from "@/lib/crm-sync";
+import { busyInGhl, CALENDAR_SYNC_LIVE, forPage, type Busy } from "@/lib/ghl-calendar";
 import { addDaysKey, dayKey, formatKey, longDate, startOfWeekKey, timeRange, todayKey, weekdayOfKey } from "@/lib/format";
 import { esc, p, sendEmail, shell, teamRecipients } from "@/lib/mail";
 import { portalOrigin } from "@/lib/portal";
@@ -26,7 +27,8 @@ import type { Visit } from "@/lib/types";
 
 export const ASSESSMENT_MINUTES = 60;
 const TZ = "America/New_York";
-const START_HOURS = [9, 10, 11, 12, 13, 14, 15];
+/** Half-hour starts, 9:00 to 3:00, matching the GHL assessment calendar. */
+const START_HOURS = Array.from({ length: 13 }, (_, i) => 9 + i / 2);
 const LEAD_TIME_HOURS = 24;
 const HORIZON_DAYS = 21;
 const ACTIVE_VISIT = new Set<Visit["status"]>(["scheduled", "confirmed", "en_route", "in_progress"]);
@@ -47,6 +49,26 @@ export function assessorIds(): string[] {
   ].map((s) => s.id);
 }
 
+/** What GHL has on the assessors' calendars. Throws if GHL cannot be read, because guessing would double-book. */
+async function ghlBusy(): Promise<Busy[]> {
+  if (!CALENDAR_SYNC_LIVE) return [];
+  return busyInGhl(Date.now(), Date.now() + (HORIZON_DAYS + 1) * 86_400_000);
+}
+
+const takenInGhl = (busy: Busy[], staffId: string, startISO: string, endISO: string): boolean => {
+  const email = getStaff(staffId)?.email.toLowerCase();
+  return busy.some((b) => b.email === email && b.startISO < endISO && b.endISO > startISO);
+};
+
+/** The first of these people GHL already has booked over this window. */
+export async function ghlClash(staffIds: string[], startISO: string, endISO: string, ignoreAppointmentId?: string): Promise<string | undefined> {
+  if (!CALENDAR_SYNC_LIVE || staffIds.length === 0) return undefined;
+  const busy = (await busyInGhl(Date.parse(startISO), Date.parse(endISO)))
+    .filter((b) => !ignoreAppointmentId || b.appointmentId !== ignoreAppointmentId);
+  const id = staffIds.find((s) => takenInGhl(busy, s, startISO, endISO));
+  return id && getStaff(id)?.name;
+}
+
 function busyVisits(assessors: string[]): Visit[] {
   return db().visits.filter(
     (v) => ACTIVE_VISIT.has(v.status) && v.scheduledStart && v.assignedTo.some((id) => assessors.includes(id))
@@ -54,17 +76,17 @@ function busyVisits(assessors: string[]): Visit[] {
 }
 
 /** The first assessor, in preference order, with nothing overlapping that slot. */
-function freeAssessor(startISO: string): string | undefined {
+function freeAssessor(startISO: string, inGhl: Busy[]): string | undefined {
   const assessors = assessorIds();
   const busy = busyVisits(assessors);
   const endISO = new Date(Date.parse(startISO) + ASSESSMENT_MINUTES * 60_000).toISOString();
-  return assessors.find((id) => !busy.some((v) => v.assignedTo.includes(id) && overlaps(v, startISO, endISO)));
+  return assessors.find((id) => !busy.some((v) => v.assignedTo.includes(id) && overlaps(v, startISO, endISO)) && !takenInGhl(inGhl, id, startISO, endISO));
 }
 
 /** The UTC instant of a wall-clock hour on a given day in HydroDam's timezone. */
 function instantOf(key: string, hour: number): Date {
   const [y, m, d] = key.split("-").map(Number);
-  const guess = Date.UTC(y, m - 1, d, hour);
+  const guess = Date.UTC(y, m - 1, d, 0, hour * 60);
   const parts = new Intl.DateTimeFormat("en-US", { timeZone: TZ, timeZoneName: "shortOffset" })
     .formatToParts(new Date(guess));
   const name = parts.find((x) => x.type === "timeZoneName")?.value ?? "GMT-5";
@@ -84,7 +106,17 @@ function overlaps(v: Visit, startISO: string, endISO: string): boolean {
   return v.scheduledStart < endISO && v.scheduledEnd > startISO;
 }
 
-export function availableSlots(): SlotDay[] {
+/** Undefined when GHL cannot be read: the customer is asked to call rather than shown times that may be taken. */
+export async function availableSlots(): Promise<SlotDay[] | undefined> {
+  try {
+    return slotsAround(await forPage(ghlBusy()));
+  } catch (err) {
+    console.error("[booking] GHL calendar unreadable, no times shown", err);
+    return undefined;
+  }
+}
+
+function slotsAround(inGhl: Busy[]): SlotDay[] {
   const assessors = assessorIds();
   const busy = busyVisits(assessors);
   const earliest = new Date(Date.now() + LEAD_TIME_HOURS * 3_600_000).toISOString();
@@ -101,7 +133,7 @@ export function availableSlots(): SlotDay[] {
       const startISO = start.toISOString();
       if (startISO < earliest) return [];
       // Every assessor busy at once is what makes a slot unavailable.
-      const free = assessors.some((id) => !busy.some((v) => v.assignedTo.includes(id) && overlaps(v, startISO, end.toISOString())));
+      const free = assessors.some((id) => !busy.some((v) => v.assignedTo.includes(id) && overlaps(v, startISO, end.toISOString())) && !takenInGhl(inGhl, id, startISO, end.toISOString()));
       if (!free) return [];
       return [{ startISO, label: start.toLocaleTimeString("en-US", { timeZone: TZ, hour: "numeric", minute: "2-digit" }) }];
     });
@@ -135,7 +167,14 @@ export async function bookAssessment(
   if (!DB_LIVE) return { ok: false, message: "Booking is not available right now. Please call us." };
   await ensureData({ fresh: true });
 
-  const slot = availableSlots().flatMap((d) => d.slots).find((s) => s.startISO === input.startISO);
+  let inGhl: Busy[];
+  try {
+    inGhl = await ghlBusy();
+  } catch (err) {
+    console.error("[booking] GHL calendar unreadable, booking refused", err);
+    return { ok: false, message: "We cannot check our calendar right now. Please try again in a few minutes, or call us on (727) 613-1415." };
+  }
+  const slot = slotsAround(inGhl).flatMap((d) => d.slots).find((s) => s.startISO === input.startISO);
   if (!slot) return { ok: false, message: "That time has just been taken. Please pick another." };
   if (upcomingAssessment(clientId)) return { ok: false, message: "You already have an assessment booked." };
 
@@ -152,7 +191,7 @@ export async function bookAssessment(
   }
 
   const request = await openRequestFor(realId, input.notes);
-  const staffId = freeAssessor(input.startISO);
+  const staffId = freeAssessor(input.startISO, inGhl);
   const visitId = await createVisit({
     requestId: request.id,
     kind: "assessment",
@@ -229,7 +268,11 @@ const CANCELLABLE = new Set<Visit["status"]>(["scheduled", "confirmed"]);
  */
 async function unbook(visit: Visit, by: "customer" | "office"): Promise<void> {
   await updateVisit(visit.id, { status: "cancelled" });
+  await releaseCancelledAssessment(visit, by);
+}
 
+/** Step the request and the GHL stage back once the visit itself is cancelled. */
+export async function releaseCancelledAssessment(visit: Visit, by: "customer" | "office" | "ghl"): Promise<void> {
   const request = visit.requestId ? getRequest(visit.requestId) : undefined;
   const stillBooked = db().visits.some(
     (v) => v.id !== visit.id && v.requestId === visit.requestId && v.kind === "assessment" && ACTIVE_VISIT.has(v.status)
@@ -238,12 +281,24 @@ async function unbook(visit: Visit, by: "customer" | "office"): Promise<void> {
     await updateRequest(request.id, { status: "contacted" });
   }
 
-  const who = by === "customer" ? "Customer cancelled their" : "Office cancelled the";
+  const who = by === "customer" ? "Customer cancelled their" : by === "office" ? "Office cancelled the" : "Cancelled on the GHL calendar: the";
   await unbookAssessment(
     getClient(visit.clientId)?.ghlContactId,
-    `${who} on-site assessment for ${longDate(visit.scheduledStart)}. Cancelled in HydroDam Ops.`
+    `${who} on-site assessment for ${longDate(visit.scheduledStart)}.${by === "ghl" ? "" : " Cancelled in HydroDam Ops."}`
   );
   invalidate();
+}
+
+/** The reverse: a cancelled booking put back on the GHL calendar. */
+export async function reinstateAssessment(visit: Visit, startISO: string): Promise<void> {
+  const request = visit.requestId ? getRequest(visit.requestId) : undefined;
+  if (!request || !["new", "contacted"].includes(request.status)) return;
+  await updateRequest(request.id, { status: "assessment_scheduled" });
+  await syncTransition(
+    { entity: "request", from: request.status, to: "assessment_scheduled" },
+    getClient(visit.clientId)?.ghlContactId,
+    { note: `On-site assessment put back on the GHL calendar for ${longDate(startISO)}.` }
+  );
 }
 
 /** The request the visit hangs off: the newest open one, or a fresh one when the client has none. */
@@ -258,9 +313,18 @@ export async function bookAssessmentForClient(input: {
   startISO: string;
   minutes: number;
   staffIds: string[];
-}): Promise<{ ok: boolean; message: string }> {
+  /** Booked on the GHL calendar and being brought across, so GHL is not checked against itself. */
+  fromGhl?: boolean;
+  confirm?: boolean;
+}): Promise<{ ok: boolean; message: string; visitId?: string }> {
   if (!DB_LIVE) return { ok: false, message: "Connect Supabase first. This writes to the database." };
   await ensureData({ fresh: true });
+
+  const endISO = new Date(Date.parse(input.startISO) + input.minutes * 60_000).toISOString();
+  if (!input.fromGhl) {
+    const clash = await ghlClash(input.staffIds, input.startISO, endISO);
+    if (clash) return { ok: false, message: `${clash} already has something on the GHL calendar at that time.` };
+  }
 
   const { clientId } = await realClientId(input.clientId);
   const request = await openRequestFor(clientId);
@@ -278,14 +342,17 @@ export async function bookAssessmentForClient(input: {
     await syncTransition(
       { entity: "request", from: request.status, to: "assessment_scheduled" },
       getClient(clientId)?.ghlContactId,
-      { note: `Office booked the on-site assessment for ${longDate(input.startISO)}.` }
+      { note: `On-site assessment booked ${input.fromGhl ? "on the GHL calendar" : "by the office"} for ${longDate(input.startISO)}.` }
     );
   }
 
-  const endISO = new Date(Date.parse(input.startISO) + input.minutes * 60_000).toISOString();
-  after(() => confirmToCustomer(clientId, input.startISO, endISO, propertyFor(clientId)?.address));
+  if (input.confirm !== false) {
+    const confirmation = () => confirmToCustomer(clientId, input.startISO, endISO, propertyFor(clientId)?.address);
+    if (input.fromGhl) await confirmation();
+    else after(confirmation);
+  }
   invalidate();
-  return { ok: true, message: `Booked for ${longDate(input.startISO)}, ${timeRange(input.startISO, endISO)}. The customer gets a confirmation.` };
+  return { ok: true, message: `Booked for ${longDate(input.startISO)}, ${timeRange(input.startISO, endISO)}. The customer gets a confirmation.`, visitId };
 }
 
 /** Confirms a visit the office booked from a request page. */

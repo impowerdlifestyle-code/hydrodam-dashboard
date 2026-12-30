@@ -121,7 +121,7 @@ export async function PortalView({
       {(showBooking || assessment) && !installed && (
         <PortalBooking
           token={token}
-          days={showBooking && !assessment ? availableSlots() : []}
+          days={showBooking && !assessment ? await availableSlots() : []}
           needsAddress={!prop}
           booked={assessment ? {
             visitId: assessment.id,

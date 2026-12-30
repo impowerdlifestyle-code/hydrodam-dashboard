@@ -10,16 +10,17 @@ type Booked = { visitId: string; when: string; where?: string };
 
 export function PortalBooking({
   token,
-  days,
+  days: loaded,
   needsAddress,
   booked,
 }: {
   token?: string;
-  days: SlotDay[];
+  days?: SlotDay[];
   needsAddress: boolean;
   booked?: Booked;
 }) {
   const router = useRouter();
+  const days = loaded ?? [];
   const [dayKey, setDayKey] = useState(days[0]?.key ?? "");
   const [startISO, setStartISO] = useState("");
   const [line1, setLine1] = useState("");
@@ -87,7 +88,9 @@ export function PortalBooking({
 
       {days.length === 0 ? (
         <p className="mt-4 rounded-xl border border-line/60 px-3 py-2.5 text-xs text-ink-dim">
-          No online slots in the next few weeks. Call (727) 613-1415 and we will find a time.
+          {loaded
+            ? "No online slots in the next few weeks. Call (727) 613-1415 and we will find a time."
+            : "Online times are not loading right now. Try again in a few minutes, or call (727) 613-1415."}
         </p>
       ) : (
         <>

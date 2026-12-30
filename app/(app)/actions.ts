@@ -14,8 +14,10 @@ import {
 } from "@/lib/db";
 import { specFor } from "@/lib/pricing";
 import { mintPortalLink, portalOrigin, revokePortalLinks } from "@/lib/portal";
-import { bookAssessmentForClient, cancelAssessmentByOffice, confirmOfficeBooking, textOnMyWay } from "@/lib/booking";
+import { bookAssessmentForClient, cancelAssessmentByOffice, confirmOfficeBooking, ghlClash, textOnMyWay } from "@/lib/booking";
+import { appointmentIdFor, syncCalendarQuietly } from "@/lib/calendar-sync";
 import { syncTransition } from "@/lib/crm-sync";
+import { CALENDAR_SYNC_LIVE } from "@/lib/ghl-calendar";
 import { requireSession } from "@/lib/session";
 import { logChange } from "@/lib/text-automations";
 import { currentStaff } from "@/lib/whoami";
@@ -80,6 +82,14 @@ export type OpsResult = {
   reveal?: string;
 };
 
+/** Anything that changes what should be on the GHL calendar. An address can release a GHL booking waiting on one. */
+const CALENDAR_KINDS = new Set<OpsInput["kind"]>([
+  "request.schedule", "client.schedule", "job.visit", "visit.status", "visit.move", "visit.cancelAssessment", "property.save",
+]);
+
+const endOf = (startISO: string, minutes: number) => new Date(Date.parse(startISO) + minutes * 60_000).toISOString();
+const clashMessage = (name: string) => `${name} already has something on the GHL calendar at that time.`;
+
 const NEEDS_DB = "Connect Supabase first — this writes to the database.";
 
 export async function runOps(input: OpsInput): Promise<OpsResult> {
@@ -88,6 +98,7 @@ export async function runOps(input: OpsInput): Promise<OpsResult> {
 
   try {
     const result = await dispatch(input);
+    if (result.ok && CALENDAR_KINDS.has(input.kind)) after(syncCalendarQuietly);
     revalidateEverything();
     return result;
   } catch (err) {
@@ -207,6 +218,8 @@ async function dispatch(input: OpsInput): Promise<OpsResult> {
     case "request.schedule": {
       if (!DB_LIVE) return { ok: false, message: NEEDS_DB };
       const before = getRequest(input.id);
+      const clash = await ghlClash(input.staffIds, input.startISO, endOf(input.startISO, input.minutes));
+      if (clash) return { ok: false, message: clashMessage(clash) };
       const { requestId, clientId } = await realRequestId(input.id);
       await createVisit({
         requestId,
@@ -303,6 +316,8 @@ async function dispatch(input: OpsInput): Promise<OpsResult> {
     case "job.visit": {
       if (!DB_LIVE) return { ok: false, message: NEEDS_DB };
       const job = getJob(input.id);
+      const clash = await ghlClash(input.staffIds, input.startISO, endOf(input.startISO, input.minutes));
+      if (clash) return { ok: false, message: clashMessage(clash) };
       await createVisit({
         jobId: input.id,
         kind: input.visitKind,
@@ -333,9 +348,18 @@ async function dispatch(input: OpsInput): Promise<OpsResult> {
       return { ok: true, message: `Visit ${input.status.replace(/_/g, " ")}.` };
     }
 
-    case "visit.move":
+    case "visit.move": {
+      const visit = getVisit(input.id);
+      if (visit && CALENDAR_SYNC_LIVE) {
+        const minutes = Math.max(30, (Date.parse(visit.scheduledEnd) - Date.parse(visit.scheduledStart)) / 60_000 || 0);
+        const clash = await ghlClash(
+          input.staffIds ?? visit.assignedTo, input.startISO, endOf(input.startISO, minutes), await appointmentIdFor(visit.id)
+        );
+        if (clash) return { ok: false, message: clashMessage(clash) };
+      }
       await moveVisit(input.id, input.startISO, input.staffIds);
-      return { ok: true, message: "Rescheduled." };
+      return { ok: true, message: "Rescheduled. The customer has not been told, so let them know." };
+    }
 
     case "visit.cancelAssessment":
       if (!DB_LIVE) return { ok: false, message: NEEDS_DB };

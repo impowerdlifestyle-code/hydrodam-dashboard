@@ -6,6 +6,7 @@ import { headers } from "next/headers";
 import { revalidatePath } from "next/cache";
 import { AGREEMENT_VERSION, ESIGN_CONSENT, SMS_CONSENT } from "@/lib/agreement";
 import { bookAssessment, cancelAssessment, type BookInput } from "@/lib/booking";
+import { syncCalendarQuietly } from "@/lib/calendar-sync";
 import { syncTransition } from "@/lib/crm-sync";
 import { DB_LIVE, ensureData, getClient, invalidate } from "@/lib/db";
 import { esc, p, sendEmail, shell, teamRecipients } from "@/lib/mail";
@@ -54,6 +55,7 @@ export async function bookFromPortal(token: string, input: BookInput): Promise<R
   if (!who) return EXPIRED;
   const result = await bookAssessment(who.clientId, input, { ip: who.ip });
   if (result.ok) {
+    after(syncCalendarQuietly);
     revalidatePath(`/p/${token}`);
     revalidatePath("/schedule", "layout");
     revalidatePath("/requests", "layout");
@@ -67,6 +69,7 @@ export async function cancelBookingFromPortal(token: string, visitId: string): P
   if (!who) return EXPIRED;
   const result = await cancelAssessment(who.clientId, visitId);
   if (result.ok) {
+    after(syncCalendarQuietly);
     revalidatePath(`/p/${token}`);
     revalidatePath("/schedule", "layout");
   }
