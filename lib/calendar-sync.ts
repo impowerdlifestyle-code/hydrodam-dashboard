@@ -158,7 +158,7 @@ async function run(r: CalendarSyncResult, dryRun: boolean): Promise<void> {
   for (const a of appointments) {
     if (linkedAppointments.has(a.id) || a.calendarId !== ASSESSMENT_CALENDAR_ID || a.state !== "active" || Date.parse(a.startISO) < Date.now()) continue;
     await attempt(`${a.title} ${a.startISO}`, async () => {
-      const client = a.contactId ? db().clients.find((c) => c.ghlContactId === a.contactId) : undefined;
+      const client = a.contactId ? getClient(`ghl_${a.contactId}`) : undefined;
       if (!client) {
         r.needsReview.push(`${a.title} ${a.startISO}: the GHL contact is not in the dashboard yet`);
         return;
@@ -238,7 +238,7 @@ export async function ghlOnlyAppointments(startMs: number, endMs: number): Promi
     const [all, linkRows] = await forPage(Promise.all([allAppointments(startMs, endMs), links()]));
     const linked = new Set(linkRows.map((l) => l.appointment_id));
     return all.filter((a) => !linked.has(a.id)).map((a) => {
-      const client = a.contactId ? db().clients.find((c) => c.ghlContactId === a.contactId) : undefined;
+      const client = a.contactId ? getClient(`ghl_${a.contactId}`) : undefined;
       return {
         id: a.id, title: a.title, startISO: a.startISO, endISO: a.endISO, calendarName: a.calendarName, clientId: client?.id,
         needsAddress: a.calendarId === ASSESSMENT_CALENDAR_ID && Boolean(client) && !propertyFor(client!.id),
