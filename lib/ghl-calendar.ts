@@ -180,13 +180,21 @@ export async function getAppointment(id: string): Promise<Appointment | undefine
 
 export type Busy = { email: string; startISO: string; endISO: string; appointmentId?: string };
 
+/** The GHL user behind a calendar. A team calendar can list several, so its host is read off their personal one. */
+function userOf(list: Calendar[], calendarId: string): string {
+  const host = hostOf(calendarId);
+  const own = host ? PERSONAL_CALENDAR[host] : calendarId;
+  const userId = list.find((c) => c.id === own)?.teamMembers?.[0]?.userId;
+  if (!userId) throw new Error(`GHL calendar ${own} has no host`);
+  return userId;
+}
+
 /** When Emma and Mady are taken in GHL: appointments on any calendar, plus time they blocked off. */
 export async function busyInGhl(startMs: number, endMs: number): Promise<Busy[]> {
   const list = await calendars();
   const perHost = await Promise.all(
     Object.entries(PERSONAL_CALENDAR).map(async ([email, calendarId]) => {
-      const userId = list.find((c) => c.id === calendarId)?.teamMembers?.[0]?.userId;
-      if (!userId) throw new Error(`GHL calendar ${calendarId} has no host`);
+      const userId = userOf(list, calendarId);
       const q = new URLSearchParams({ ...range(startMs, endMs), userId });
       const [events, blocked] = await Promise.all([
         eventsBy({ userId }, startMs, endMs),
@@ -206,10 +214,12 @@ type AppointmentWrite = Snapshot & { title: string; address?: string };
 /**
  * toNotify is off because the dashboard already sends the customer's
  * confirmation. Slot checks are off because the visit is already booked here;
- * GHL refusing it would only hide it from the office.
+ * GHL refusing it would only hide it from the office. With them off, GHL
+ * insists on being told who a team calendar's booking is for.
  */
-const bodyFor = (w: AppointmentWrite) => ({
+const bodyFor = async (w: AppointmentWrite) => ({
   calendarId: w.calendarId,
+  assignedUserId: userOf(await calendars(), w.calendarId),
   title: w.title,
   startTime: w.startISO,
   endTime: w.endISO,
@@ -222,12 +232,12 @@ const bodyFor = (w: AppointmentWrite) => ({
 
 export async function createAppointment(contactId: string, w: AppointmentWrite): Promise<string> {
   const { id } = await ghl<{ id: string }>("POST", "/calendars/events/appointments", {
-    ...bodyFor(w), contactId, locationId: ghlEnv().locationId,
+    ...(await bodyFor(w)), contactId, locationId: ghlEnv().locationId,
   });
   if (!id) throw new Error("GHL created an appointment without returning its id");
   return id;
 }
 
 export async function updateAppointment(id: string, w: AppointmentWrite): Promise<void> {
-  await ghl("PUT", `/calendars/events/appointments/${id}`, bodyFor(w));
+  await ghl("PUT", `/calendars/events/appointments/${id}`, await bodyFor(w));
 }

@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  ASSESSMENT_CALENDAR_ID, calendarFor, decideSync, hostOf, stateOfAppointment, stateOfVisit, statusPath, toISO, type Snapshot,
+  ASSESSMENT_CALENDAR_ID, calendarFor, createAppointment, decideSync, hostOf, stateOfAppointment, stateOfVisit, statusPath, toISO, updateAppointment, type Snapshot,
 } from "@/lib/ghl-calendar";
 
 const EMMA = "emma.scribner@thehydrodam.com";
@@ -58,4 +58,27 @@ test("completing walks the steps the database allows", () => {
 test("a time without an offset is refused", () => {
   assert.equal(toISO("2027-01-04T12:00:00-05:00"), "2027-01-04T17:00:00.000Z");
   assert.throws(() => toISO("2027-01-04 12:00:00"));
+});
+
+test("every write names the staff member, which GHL requires on a team calendar", async () => {
+  const sent: { method: string; body: Record<string, unknown> }[] = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: string | URL, init?: RequestInit) => {
+    if (String(input).includes("/calendars/?")) {
+      return Response.json({ calendars: [
+        { id: ASSESSMENT_CALENDAR_ID, name: "Assessment", teamMembers: [{ userId: "someone-else" }, { userId: "emma" }] },
+        { id: "CXHvQEIskRfDTA9WL5Nq", name: "Emma", teamMembers: [{ userId: "emma" }] },
+        { id: "JcxwoDyAH2OzN4rtRVrE", name: "Mady", teamMembers: [{ userId: "mady" }] },
+      ] });
+    }
+    sent.push({ method: init!.method!, body: JSON.parse(String(init!.body)) });
+    return Response.json({ id: "appt" });
+  }) as typeof fetch;
+  try {
+    await createAppointment("contact", { ...at(15), title: "Assessment" });
+    await updateAppointment("appt", { ...at(16, { calendarId: "JcxwoDyAH2OzN4rtRVrE" }), title: "Measure" });
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+  assert.deepEqual(sent.map((s) => [s.method, s.body.assignedUserId, s.body.toNotify]), [["POST", "emma", false], ["PUT", "mady", false]]);
 });
